@@ -2253,7 +2253,12 @@ fn main() {
                                 if finisher_state.timer <= 0.0 {
                                     finisher_state.active = false;
                                     finisher_state.stage = 0;
-                                    current_racer_texture = current_idle_texture;
+                                    if (mouse_rmb_pressed || block_system.rmb_held) && !block_system.block_fatigue && !block_system.block_broken {
+                                        block_system.activate(&audio_manager);
+                                        current_racer_texture = current_block_texture;
+                                    } else {
+                                        current_racer_texture = current_idle_texture;
+                                    }
                                     if mouse_lmb_pressed {
                                         lmb_held = true;
                                         melee_rapid_fire_timer = 0.0;
@@ -3160,7 +3165,7 @@ fn main() {
                         if strike_animation_timer > 0.0 {
                             strike_animation_timer -= dt;
                             if strike_animation_timer <= 0.0 {
-                                if block_system.active || block_system.rmb_held {
+                                if (block_system.active || block_system.rmb_held) && !block_system.block_fatigue && !block_system.block_broken {
                                     current_racer_texture = current_block_texture;
                                 } else if !rush_active && !movement_active && !backpedal_active {
                                     current_racer_texture = current_idle_texture;
@@ -3182,13 +3187,21 @@ fn main() {
                         if !block_break_animation_active
                             && !movement_active
                             && !backpedal_active
-                            && !block_system.active
-                            && !block_system.rmb_held
                             && strike_animation_timer <= 0.0
                             && !rush_active
 							&& !finisher_state.active
                         {
-                            if (fighter.state == RacerState::OnFoot
+                            let is_moving = key_w_pressed || key_s_pressed || key_a_pressed || key_d_pressed;
+                            if (mouse_rmb_pressed || block_system.rmb_held) && !is_moving
+                                && !block_system.block_fatigue
+                                && !block_system.block_broken
+                                && !block_system.is_stun_locked()
+                            {
+                                block_system.active = true;
+                                current_racer_texture = current_block_texture;
+                            } else if block_system.active && !block_system.is_stun_locked() {
+                                current_racer_texture = current_block_texture;
+                            } else if (fighter.state == RacerState::OnFoot
                                 && !key_w_pressed
                                 && !key_s_pressed
                                 && !key_a_pressed
@@ -3551,7 +3564,6 @@ fn main() {
                             (MIN_X, MAX_X, min_y_world, MAX_Y)
                         };
                     if fighter.state == RacerState::OnFoot
-                        && !block_system.active
                         && !rush_active
 						&& !finisher_state.active
                         && strike_animation_timer <= 0.0
@@ -3616,6 +3628,7 @@ fn main() {
                                 fighter.y += move_vec.y * fighter.run_speed * speed_mult * dt;
                                 fighter.x = fighter.x.clamp(current_min_x, current_max_x);
                                 fighter.y = fighter.y.clamp(current_min_y, current_max_y);
+								block_system.active = false; // Cease blocking while moving
                             }
                         } else {
                             continuous_move_timer = 0.0;
@@ -8444,11 +8457,16 @@ fn main() {
 						);
 					}						
                         if block_system.activate(&audio_manager) {
-                            current_racer_texture = current_block_texture;
-                            movement_active = false;
-                            movement_timer = 0.0;
-                            backpedal_active = false;
-                            backpedal_timer = 0.0;
+                            let is_moving = key_w_pressed || key_s_pressed || key_a_pressed || key_d_pressed;
+                            if is_moving {
+                                block_system.active = false; // Suppress active block while moving
+                            } else {
+                                current_racer_texture = current_block_texture;
+                                movement_active = false;
+                                movement_timer = 0.0;
+                                backpedal_active = false;
+                                backpedal_timer = 0.0;
+                            }
                         }
                     }
                 }
@@ -8872,7 +8890,7 @@ fn main() {
                             if !is_paused
                                 && fighter.fighter_type == FighterType::Racer
                                 && !finisher_state.active
-								&& (mouse_lmb_pressed || lmb_held)
+								//&& (mouse_lmb_pressed || lmb_held) // ENABLES [lmb]+[F]
                                 && !mouse_rmb_pressed
                                 && !block_system.rmb_held
                                 && !block_system.active								
@@ -8884,6 +8902,36 @@ fn main() {
                                 let max_range = fighter.get_shoot_radius();
 
                                 if dist <= max_range && dist > 0.0 {
+									
+                                    // Check if any opponent along/near the strike path is under 25% HP
+                                    let mut target_valid = false;
+                                    if CPU_ENABLED {
+                                        for cpu in &cpu_entities {
+                                            if cpu.entity_state == EntityState::Friendly || cpu.is_dead() { continue; }
+                                            if check_line_collision(fighter.x, fighter.y, wmx, wmy, cpu.x, cpu.y) {
+                                                if (cpu.current_hp / cpu.max_hp) <= 0.25 {
+                                                    target_valid = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if !target_valid && sbrx_map_system.current_field_id == SbrxFieldId(0, 0) {
+                                            for cr in &cpu_racers {
+                                                if cr.is_crashed || cr.entity_state == EntityState::Friendly { continue; }
+                                                if check_line_collision(fighter.x, fighter.y, wmx, wmy, cr.x, cr.y) {
+                                                    if (cr.current_hp / cr.max_hp) <= 0.25 {
+                                                        target_valid = true;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+ 
+                                    if !target_valid {
+                                        continue;
+                                    }									
+									
                                     if fighter.state == RacerState::OnBike {
                                         fighter.state = RacerState::OnFoot;
                                         sbrx_bike.respawn(fighter.x, fighter.y);
@@ -9092,10 +9140,9 @@ fn main() {
                             }
                             Key::W => {
                                 key_w_pressed = true;
-                                if fighter.state == RacerState::OnFoot
-                                    && !block_system.active
-                                    && !rush_active
+                                if fighter.state == RacerState::OnFoot && !rush_active
                                 {
+                                    block_system.active = false;                             
                                     if !is_paused {
                                         // Normalized: 600 pixels per second
                                         fighter.y = (fighter.y - 10.0).max(current_min_y); // Revert to fixed nudge
@@ -9112,10 +9159,9 @@ fn main() {
                             }
                             Key::S => {
                                 key_s_pressed = true;
-                                if fighter.state == RacerState::OnFoot
-                                    && !block_system.active
-                                    && !rush_active
+                                if fighter.state == RacerState::OnFoot && !rush_active
                                 {
+                                    block_system.active = false;                             
                                     if !is_paused {
                                         fighter.y = (fighter.y + 10.0).min(current_max_y); // Revert to fixed nudge
                                     }
@@ -9131,10 +9177,9 @@ fn main() {
                             }
                             Key::A => {
                                 key_a_pressed = true;
-                                if fighter.state == RacerState::OnFoot
-                                    && !block_system.active
-                                    && !rush_active
+                                if fighter.state == RacerState::OnFoot && !rush_active
                                 {
+                                    block_system.active = false;                             
                                     if !is_paused {
                                         fighter.x = (fighter.x - 10.0).max(current_min_x);
                                     }
@@ -9169,10 +9214,9 @@ fn main() {
                             }
                             Key::D => {
                                 key_d_pressed = true;
-                                if fighter.state == RacerState::OnFoot
-                                    && !block_system.active
-                                    && !rush_active
+                                if fighter.state == RacerState::OnFoot && !rush_active
                                 {
+                                    block_system.active = false;                             
                                     if !is_paused {
                                         fighter.x = (fighter.x + 10.0).min(current_max_x);
                                     }
@@ -10615,6 +10659,17 @@ fn main() {
                         Key::D => key_d_pressed = false,
                         _ => (),
                     }
+					
+                    let is_moving = key_w_pressed || key_s_pressed || key_a_pressed || key_d_pressed;
+                    if !is_moving && (mouse_rmb_pressed || block_system.rmb_held)
+                        && !block_system.block_fatigue
+                        && !block_system.block_broken
+                        && !block_system.is_stun_locked()
+                    {
+                        block_system.active = true;
+                        current_racer_texture = current_block_texture;
+                    }					
+					
                     if fighter.state == RacerState::OnFoot
                         && !key_w_pressed
                         && !key_s_pressed

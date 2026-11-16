@@ -180,6 +180,9 @@ impl BlockSystem {
                 self.block_count_float = self.max_block_count as f64;
                 self.regen_timer = 0.0;
                 block_count_changed = true;
+                if self.rmb_held && !self.block_broken && !self.is_stun_locked() {
+                    self.active = true;
+                }
                 //println!("[RECOVERY] Block fatigue ended. Block points restored to max.");
             }
         }

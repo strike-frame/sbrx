@@ -586,5 +586,21 @@ impl CpuRacer {
             c.transform,
             g,
         );
+		
+        // Draw Finisher indicator [F] when under or at 25% HP
+        if self.entity_state != EntityState::Friendly && !self.is_crashed && self.current_hp > 0.0 && (self.current_hp / self.max_hp) <= 0.25 {
+            let f_x = self.x - 4.0;
+            let f_y = hp_bar_world_y - 25.0;
+            let green = [0.0, 1.0, 0.0, 1.0];
+            let line_w = 2.0;
+
+            // Draw 'F' using lines
+            // Vertical spine
+            line(green, line_w, [f_x, f_y, f_x, f_y + 14.0], c.transform, g);
+            // Top bar
+            line(green, line_w, [f_x, f_y, f_x + 9.0, f_y], c.transform, g);
+            // Middle bar
+            line(green, line_w, [f_x, f_y + 6.0, f_x + 6.5, f_y + 6.0], c.transform, g);
+        }		
     }
 }
