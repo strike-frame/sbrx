@@ -7,6 +7,7 @@ pub mod fuel_pump;
 pub mod ground_assets;
 pub mod collision_barriers;
 pub mod moving_sphere;
+pub mod party_member;
 pub mod pulse_orb;
 pub mod pyramid;
 pub mod raptor_nest;

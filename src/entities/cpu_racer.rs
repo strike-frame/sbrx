@@ -469,12 +469,19 @@ impl CpuRacer {
 		}
 	}	
 
-    pub fn draw(&self, c: Context, g: &mut G2d, textures: &FighterTextures, crashed_bike_tex: &G2dTexture) {
- 			if self.is_crashed || self.phase >= 2 {
- 				let b_w = crashed_bike_tex.get_width() as f64;
- 				let b_h = crashed_bike_tex.get_height() as f64;
- 				image(crashed_bike_tex, c.transform.trans(self.bike_x - b_w / 2.0, self.bike_y - b_h / 2.0), g);
- 			}
+    pub fn draw_crashed_bike(&self, c: Context, g: &mut G2d, crashed_bike_tex: &G2dTexture) {
+        if self.is_crashed || self.phase >= 2 {
+            let b_w = crashed_bike_tex.get_width() as f64;
+            let b_h = crashed_bike_tex.get_height() as f64;
+            image(
+                crashed_bike_tex,
+                c.transform.trans(self.bike_x - b_w / 2.0, self.bike_y - b_h / 2.0),
+                g,
+            );
+        }
+    }
+
+    pub fn draw_racer(&self, c: Context, g: &mut G2d, textures: &FighterTextures) {
 			
  			if self.ranged_shoot_visible {
  				let sx = self.ranged_shoot_start_x;

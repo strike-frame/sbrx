@@ -883,7 +883,7 @@ fn main() {
         new_cpu
     }
 
-    println!("Initializing sbrx0.2.30 game with line_y = {}", line_y);
+    println!("Initializing sbrx0.2.31 game with line_y = {}", line_y);
 
  	let exe_path = match env::current_exe() {
  	    Ok(path) => path,
@@ -927,7 +927,7 @@ fn main() {
  	        });
     window.set_position([0, 0]);
 	window.window.window.set_cursor_visible(false);
-    println!("sbrx0.2.30 Window created.");
+    println!("sbrx0.2.31 Window created.");
 
     let sbrx_assets_path = find_assets_folder(&exe_dir);
     let mut texture_context = window.create_texture_context();
@@ -1637,6 +1637,21 @@ fn main() {
     let mut downed_fighters: Vec<FighterType> = Vec::new();
     let mut revival_kill_score: u32 = 0;
     let mut group_animation_timers: HashMap<FighterType, f64> = HashMap::new();
+    let mut party_members: HashMap<FighterType, entities::party_member::PartyMember> = HashMap::new();
+    party_members.insert(
+        FighterType::Racer,
+        entities::party_member::PartyMember::new(FighterType::Racer),
+    );
+    party_members.insert(
+        FighterType::Soldier,
+        entities::party_member::PartyMember::new(FighterType::Soldier),
+    );
+    party_members.insert(
+        FighterType::Raptor,
+        entities::party_member::PartyMember::new(FighterType::Raptor),
+    );
+    let mut prev_party_field_id = sbrx_map_system.current_field_id;
+    let mut prev_party_in_area = current_area.is_some();
 
     // Field restriction system
     let get_allowed_fields = |soldier_joined: bool, raptor_joined: bool| -> HashSet<SbrxFieldId> {
@@ -1682,7 +1697,7 @@ fn main() {
 
     let mut firmament_load_requested = false; // New flag to control the loading sequence
 
-    println!("sbrx0.2.30 Starting game loop...");
+    println!("sbrx0.2.31 Starting game loop...");
     while let Some(e) = window.next() {
         // Track key and mouse input globally
         if let Some(Button::Keyboard(key)) = e.press_args() {
@@ -2094,7 +2109,7 @@ fn main() {
                     fighter_jet_world_y = DEFAULT_FIGHTER_JET_WORLD_Y;
                     next_firmament_entry_field_id = firmament_lib::FieldId3D(-2, 5, 0);
                     crashed_fighter_jet_sites.clear();
-                    println!("Transitioning to sbrx0.2.30 Playing state.");
+                    println!("Transitioning to sbrx0.2.31 Playing state.");
                     has_blood_idol_fog_spawned_once = false;
                     check_and_display_demonic_presence(
                         &sbrx_map_system.current_field_id,
@@ -2116,7 +2131,7 @@ fn main() {
                         );
 
                         // Draw Version Number
-                        let version_text = "v0 . 2 . 30";
+                        let version_text = "v0 . 2 . 31";
                         let font_size = 20;
                         let text_color = [0.0, 1.0, 0.0, 1.0]; // GrEEN
                         let text_x = 10.0;
@@ -5433,6 +5448,80 @@ fn main() {
                             }
                         }
 
+                        // --- Update AI-controlled grouped party members ---
+                        let in_area_now = current_area.is_some();
+                        if sbrx_map_system.current_field_id != prev_party_field_id
+                            || in_area_now != prev_party_in_area
+                        {
+                            for member in party_members.values_mut() {
+                                member.active = false;
+                            }
+                            prev_party_field_id = sbrx_map_system.current_field_id;
+                            prev_party_in_area = in_area_now;
+                        }
+
+                        {
+                            let group_order = [
+                                FighterType::Racer,
+                                FighterType::Soldier,
+                                FighterType::Raptor,
+                            ];
+                            let mut slot_index = 0usize;
+                            for ft in group_order {
+                                let has_joined = match ft {
+                                    FighterType::Racer => true,
+                                    FighterType::Soldier => soldier_has_joined,
+                                    FighterType::Raptor => raptor_has_joined,
+                                };
+                                if !has_joined
+                                    || downed_fighters.contains(&ft)
+                                    || ft == fighter.fighter_type
+                                {
+                                    continue;
+                                }
+                                let member_stats = fighter_stats_map
+                                    .get(&ft)
+                                    .copied()
+                                    .unwrap_or_else(|| match ft {
+                                        FighterType::Racer => combat::stats::RACER_LVL1_STATS,
+                                        FighterType::Soldier => combat::stats::SOLDIER_LVL1_STATS,
+                                        FighterType::Raptor => combat::stats::RAPTOR_LVL1_STATS,
+                                    });
+                                if let Some(member) = party_members.get_mut(&ft) {
+                                    if let Some(hit) = member.update(
+                                        dt,
+                                        fighter.x,
+                                        fighter.y,
+                                        slot_index,
+                                        &member_stats,
+                                        &cpu_entities,
+                                        in_area_now,
+                                    ) {
+                                        if let Some(cpu) = cpu_entities.get_mut(hit.cpu_index) {
+                                            cpu.current_hp -= hit.damage;
+                                            if damage_texts.len() < 100 {
+                                                damage_texts.push(DamageText {
+                                                    text: format!("{:.0}", hit.damage),
+                                                    x: cpu.x,
+                                                    y: cpu.y - 50.0,
+                                                    color: [0.8, 1.0, 0.8, 1.0],
+                                                    lifetime: 0.25,
+                                                });
+                                            }
+                                            if !cpu.is_dead() {
+                                                cpu.apply_knockback(
+                                                    hit.source_x,
+                                                    hit.source_y,
+                                                    hit.knockback_force,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                                slot_index += 1;
+                            }
+                        }
+
                         // --- Phase 2: Identify and process dead enemies ---
                         let mut dead_indices = Vec::new();
                         for (i, cpu) in cpu_entities.iter().enumerate() {
@@ -6084,45 +6173,6 @@ fn main() {
                                 g,
                             );
 
-                            if area_state.area_type == AreaType::Bunker && area_state.floor == -3 {
-                                // Determine which texture to use
-                                let gc_tex = if grand_commander_dialogue_triggered {
-                                    &grand_commander_texture
-                                } else {
-                                    &grand_commander_down_texture
-                                };
-
-                                let tex_w = gc_tex.get_width() as f64;
-                                let tex_h = gc_tex.get_height() as f64;
-                                let gc_x = BUNKER_ORIGIN_X + BUNKER_WIDTH / 2.0;
-                                let gc_y = BUNKER_ORIGIN_Y + BUNKER_HEIGHT / 2.0;
-
-                                let img_x = gc_x - tex_w / 2.0;
-                                let img_y = gc_y - tex_h / 2.0;
-                                image(gc_tex, tc.transform.trans(img_x, img_y), g);
-
-                                // --- TASK 2 FIX: Always show prompt after fiend is defeated ---
-                                if razor_fiend_defeated_flag && !grand_commander_dialogue_triggered
-                                {
-                                    let indicator_text = "[!]";
-                                    let font_size = 32;
-                                    let text_color = [1.0, 0.0, 0.0, 1.0];
-                                    let text_width =
-                                        glyphs.width(font_size, indicator_text).unwrap_or(0.0);
-                                    let text_x = gc_x - text_width / 2.0;
-                                    let text_y = img_y - 5.0; // Above the image
-                                    text::Text::new_color(text_color, font_size)
-                                        .draw(
-                                            indicator_text,
-                                            &mut glyphs,
-                                            &tc.draw_state,
-                                            tc.transform.trans(text_x, text_y),
-                                            g,
-                                        )
-                                        .ok();
-                                }
-                            }
-
                             if area_state.area_type == AreaType::RaptorNest {
                                 let remains_width = remains_texture.get_width() as f64;
                                 let remains_height = remains_texture.get_height() as f64;
@@ -6133,44 +6183,6 @@ fn main() {
                                     tc.transform.trans(remains_x, remains_y),
                                     g,
                                 );
-                            }
-
-                            // Only show raptor graphic in raptor nest
-                            if area_state.area_type == AreaType::RaptorNest {
-                                if show_raptor_in_nest_graphic {
-                                    let raptor_texture_width =
-                                        raptor_block_break_nest_texture.get_width() as f64;
-                                    let raptor_texture_height =
-                                        raptor_block_break_nest_texture.get_height() as f64;
-                                    let raptor_x =
-                                        origin_x + (width - raptor_texture_width) / 2.0 + 50.0;
-                                    let raptor_y =
-                                        origin_y + (height - raptor_texture_height) / 2.0 - 30.0;
-                                    image(
-                                        &raptor_block_break_nest_texture,
-                                        tc.transform.trans(raptor_x, raptor_y),
-                                        g,
-                                    );
-                                    if raptor_is_trapped_in_nest {
-                                        let indicator_text = "[!]";
-                                        let font_size = 32;
-                                        let text_color = [1.0, 0.0, 0.0, 1.0];
-                                        let text_width =
-                                            glyphs.width(font_size, indicator_text).unwrap_or(0.0);
-                                        let text_x = raptor_x + (raptor_texture_width / 2.0)
-                                            - (text_width / 2.0);
-                                        let text_y = raptor_y - 5.0;
-                                        text::Text::new_color(text_color, font_size)
-                                            .draw(
-                                                indicator_text,
-                                                &mut glyphs,
-                                                &tc.draw_state,
-                                                tc.transform.trans(text_x, text_y),
-                                                g,
-                                            )
-                                            .ok();
-                                    }
-                                }
                             }
                             let exit = &area_state.exit_to_world;
                             rectangle(
@@ -6300,43 +6312,6 @@ fn main() {
                             );
                             stars.iter().for_each(|s| s.draw(tc, g));
 
-                            // --- NEW: Render Placed Ground Assets ---
-                            if current_area.is_none() {
-                                if let Some(assets_to_render) =
-                                    placed_ground_assets.get(&sbrx_map_system.current_field_id)
-                                {
-                                for asset in assets_to_render {
-                                    // Frustum Culling: Skip if asset is off-screen
-                                    if asset.x < view_l || asset.x > view_r || asset.y < view_t || asset.y > view_b {
-                                        continue;
-                                    }									
-									
-                                    if let Some(texture) =
-                                        ground_asset_textures.get(&asset.texture_name)
-                                    {
-                                        let tex_w = texture.get_width() as f64;
-                                        let tex_h = texture.get_height() as f64;
-                                        // Anchor the image to its bottom center for proper placement
-                                        let img_x = asset.x - tex_w / 2.0;
-                                        let img_y = asset.y - tex_h;
-
-                                        // Only render if it should be visible
-                                        if !FOG_OF_WAR_ENABLED
-                                            || fog_of_war.should_render_entity(
-                                                sbrx_map_system.current_field_id,
-                                                asset.x,
-                                                asset.y,
-                                            )
-                                        {
-                                            image(texture, tc.transform.trans(img_x, img_y), g);
-                                        }
-                                    }
-                                }
-								}
-                            }
-							
-							
-
                             if sbrx_map_system.current_field_id == SbrxFieldId(0, 0) {
                                 fuel_pump.fuel_interaction(&mut fighter, &fuel_pump_texture);
                             }
@@ -6403,171 +6378,6 @@ fn main() {
                                         }
                                     }
                                 }	
-
-                                fuel_pump.draw(tc, g, &fuel_pump_texture);
-
-                                // TEMPORARY RACE SETUP ASSETS AT START
-                                /*
-                                                                    // --- Render Race Setup Assets ---
-                                                                    // RacerLineup.png - Positioned near the bottom-center of the world, like a starting line.
-                                                                    let lineup_x = 150.0;
-                                                                    let lineup_y = 3100.0;
-                                                                    let lineup_w = racer_lineup_texture.get_width() as f64;
-                                                                    let lineup_h = racer_lineup_texture.get_height() as f64;
-                                                                    image(&racer_lineup_texture, tc.transform.trans(lineup_x - lineup_w / 2.0, lineup_y - lineup_h), g);
-
-                                                                    // RaceSpectators.png - Positioned on the left side of the track.
-                                                                    let spec1_x = 1.0;
-                                                                    let spec1_y = 1500.0;
-                                                                    let spec1_w = race_spectators_texture.get_width() as f64;
-                                                                    let spec1_h = race_spectators_texture.get_height() as f64;
-                                                                    image(&race_spectators_texture, tc.transform.trans(spec1_x - spec1_w / 2.0, spec1_y - spec1_h), g);
-
-                                                                    // RaceSpectators2.png - Positioned on the right side of the track.
-                                                                    let spec2_x = 5000.0;
-                                                                    let spec2_y = 1500.0;
-                                                                    let spec2_w = race_spectators2_texture.get_width() as f64;
-                                                                    let spec2_h = race_spectators2_texture.get_height() as f64;
-                                                                    image(&race_spectators2_texture, tc.transform.trans(spec2_x - spec2_w / 2.0, spec2_y - spec2_h), g);
-
-                                                                    // --- Render Soldier and raptor at Racetrack ---
-                                                                    // Position the Soldier
-                                                                    let soldier_x = 150.0;
-                                                                    let soldier_y = 650.0;
-                                                                    let soldier_w = soldier_textures.idle.get_width() as f64;
-                                                                    let soldier_h = soldier_textures.idle.get_height() as f64;
-                                                                    image(&soldier_textures.idle, tc.transform.trans(soldier_x - soldier_w / 2.0, soldier_y - soldier_h), g);
-
-                                                                    // Position the raptor
-                                                                    let raptor_x = 50.0;
-                                                                    let raptor_y = 700.0;
-                                                                    let raptor_w = raptor_textures.block_break.get_width() as f64;
-                                                                    let raptor_h = raptor_textures.block_break.get_height() as f64;
-                                                                    image(&raptor_textures.block_break, tc.transform.trans(raptor_x - raptor_w / 2.0, raptor_y - raptor_h), g);
-
-                                */
-                                // TEMPORARY RACE SETUP ASSETS AT START
-
-                                if task_system.is_task_complete("LAND THE FIGHTERJET ON THE RACETRACK")
-                                {
-                                    // --- Render Race Setup Assets ---
-                                    // RacerLineup.png - Positioned near the bottom-center of the world, like a starting line.
-                                    let lineup_x = 150.0;
-                                    let lineup_y = 3100.0;
-                                    let lineup_w = racer_lineup_texture.get_width() as f64;
-                                    let lineup_h = racer_lineup_texture.get_height() as f64;
-                                    image(
-                                        &racer_lineup_texture,
-                                        tc.transform
-                                            .trans(lineup_x - lineup_w / 2.0, lineup_y - lineup_h),
-                                        g,
-                                    );
-
-                                    // RaceSpectators.png - Positioned on the left side of the track.
-                                    let spec1_x = 1.0;
-                                    let spec1_y = 1500.0;
-                                    let spec1_w = race_spectators_texture.get_width() as f64;
-                                    let spec1_h = race_spectators_texture.get_height() as f64;
-                                    image(
-                                        &race_spectators_texture,
-                                        tc.transform
-                                            .trans(spec1_x - spec1_w / 2.0, spec1_y - spec1_h),
-                                        g,
-                                    );
-
-                                    // RaceSpectators2.png - Positioned on the right side of the track.
-                                    let spec2_x = 5000.0;
-                                    let spec2_y = 1500.0;
-                                    let spec2_w = race_spectators2_texture.get_width() as f64;
-                                    let spec2_h = race_spectators2_texture.get_height() as f64;
-                                    image(
-                                        &race_spectators2_texture,
-                                        tc.transform
-                                            .trans(spec2_x - spec2_w / 2.0, spec2_y - spec2_h),
-                                        g,
-                                    );
-
-                                    // --- Render Soldier and raptor at Racetrack ---
-                                    if show_racetrack_soldier_raptor_assets {
-                                        // Position the Soldier
-                                        let soldier_x = 300.0;
-                                        let soldier_y = 650.0;
-                                        let soldier_w = soldier_textures.idle.get_width() as f64;
-                                        let soldier_h = soldier_textures.idle.get_height() as f64;
-                                        image(
-                                            &soldier_textures.idle,
-                                            tc.transform.trans(
-                                                soldier_x - soldier_w / 2.0,
-                                                soldier_y - soldier_h / 2.0,
-                                            ),
-                                            g,
-                                        );
- 
-                                        // Position the raptor on racetrack
-                                        let raptor_x = 275.0;
-                                        let raptor_y = 700.0;
-                                        let raptor_w = raptor_textures.idle.get_width() as f64;
-                                        let raptor_h = raptor_textures.idle.get_height() as f64;
-                                        image(
-                                            &raptor_textures.idle,
-                                            tc.transform.trans(
-                                                raptor_x - raptor_w / 2.0,
-                                                raptor_y - raptor_h / 2.0,
-                                            ),
-                                            g,
-                                        );
- 
-                                        // Draw interaction prompt over soldier if conditions are met
-                                        if show_racetrack_soldier_prompt {
-                                            let indicator_text = "[!]";
-                                            let font_size = 24;
-                                            let text_color = [1.0, 0.0, 0.0, 1.0];
-                                            let text_width =
-                                                glyphs.width(font_size, indicator_text).unwrap_or(0.0);
-                                            let text_x = soldier_x - text_width / 2.0;
-                                            let text_y = soldier_y - (soldier_h / 2.0) - 5.0; // Position above the sprite
-                                            text::Text::new_color(text_color, font_size)
-                                                .draw(
-                                                    indicator_text,
-                                                    &mut glyphs,
-                                                    &tc.draw_state,
-                                                    tc.transform.trans(text_x, text_y),
-                                                    g,
-                                                )
-                                                .ok();
-                                        }
-                                    }
-                                }
-
-                                // Hide Info Post and its prompt in Arena Mode
-                                if !crate::config::ARENA_MODE {
-                                    let info_post_w = info_post_texture.get_width() as f64;
-                                    let info_post_h = info_post_texture.get_height() as f64;
-                                    let img_x = info_post_position.0 - info_post_w / 2.0;
-                                    let img_y = info_post_position.1 - info_post_h / 2.0;
-                                    image(&info_post_texture, tc.transform.trans(img_x, img_y), g);
-
-                                    if (!racetrack_active && !racetrack_info_post_interacted)
-                                        || (racetrack_active && !finale_info_post_interacted)
-                                    {
-                                        let indicator_text = "[!]";
-                                        let font_size = 32;
-                                        let text_color = [1.0, 0.0, 0.0, 1.0];
-                                        let text_width =
-                                            glyphs.width(font_size, indicator_text).unwrap_or(0.0);
-                                        let text_x = info_post_position.0 - text_width / 2.0;
-                                        let text_y = img_y - 5.0;
-                                        text::Text::new_color(text_color, font_size)
-                                            .draw(
-                                                indicator_text,
-                                                &mut glyphs,
-                                                &tc.draw_state,
-                                                tc.transform.trans(text_x, text_y),
-                                                g,
-                                            )
-                                            .ok();
-                                     }
-                                 }
                             }
                             if sbrx_map_system.current_field_id == SbrxFieldId(-25, 25) {
                                 let fs_tex = if task_system.is_task_complete("SPEAK TO THE GRAND COMMANDER") {
@@ -6576,34 +6386,6 @@ fn main() {
                                     &fort_silo_texture
                                 };
                                 image(fs_tex, tc.transform.trans(track.x, track.y), g);
-
-                                // Draw survivor if not interacted with yet
-                                if !fort_silo_survivor.interaction_triggered {
-                                    let survivor_texture = &soldier_textures.block_break;
-                                    let tex_w = survivor_texture.get_width() as f64;
-                                    let tex_h = survivor_texture.get_height() as f64;
-                                    let img_x = fort_silo_survivor.x - tex_w / 2.0;
-                                    let img_y = fort_silo_survivor.y - tex_h / 2.0;
-                                    image(survivor_texture, tc.transform.trans(img_x, img_y), g);
-
-                                    // Draw prompt
-                                    let indicator_text = "[!]";
-                                    let font_size = 24;
-                                    let text_color = [1.0, 0.0, 0.0, 1.0];
-                                    let text_width =
-                                        glyphs.width(font_size, indicator_text).unwrap_or(0.0);
-                                    let text_x = fort_silo_survivor.x - text_width / 2.0;
-                                    let text_y = fort_silo_survivor.y - (tex_h / 2.0) - 5.0;
-                                    text::Text::new_color(text_color, font_size)
-                                        .draw(
-                                            indicator_text,
-                                            &mut glyphs,
-                                            &tc.draw_state,
-                                            tc.transform.trans(text_x, text_y),
-                                            g,
-                                        )
-                                        .ok();
-                                }
 
                                 // Draw bunker entrance indicator
                                 if let Some(&(bunker_x, bunker_y)) = fort_silo_bunkers.first() {
@@ -6624,44 +6406,6 @@ fn main() {
                                             g,
                                         )
                                         .ok();
-                                }
-                            }
-                            if !crate::config::ARENA_MODE && sbrx_map_system.current_field_id == SbrxFieldId(0, 0) {
-                                if !FOG_OF_WAR_ENABLED
-                                    || fog_of_war.should_render_entity(
-                                        sbrx_map_system.current_field_id,
-                                        random_image_x,
-                                        random_image_y,
-                                    )
-                                {
-                                    if soldier_visible {
-                                        let tex_w = soldier_textures.block_break.get_width() as f64;
-                                        let tex_h =
-                                            soldier_textures.block_break.get_height() as f64;
-                                        let img_x = random_image_x - tex_w / 2.0;
-                                        let img_y = random_image_y - tex_h / 2.0;
-                                        image(
-                                            &soldier_textures.block_break,
-                                            tc.transform.trans(img_x, img_y),
-                                            g,
-                                        );
-                                        let indicator_text = "[!]";
-                                        let font_size = 24;
-                                        let text_color = [1.0, 0.0, 0.0, 1.0];
-                                        let text_width =
-                                            glyphs.width(font_size, indicator_text).unwrap_or(0.0);
-                                        let text_x = random_image_x - text_width / 2.0;
-                                        let text_y = random_image_y - (tex_h / 2.0) - 5.0;
-                                        text::Text::new_color(text_color, font_size)
-                                            .draw(
-                                                indicator_text,
-                                                &mut glyphs,
-                                                &tc.draw_state,
-                                                tc.transform.trans(text_x, text_y),
-                                                g,
-                                            )
-                                            .ok();
-                                    }
                                 }
                             }
                             if sbrx_map_system.current_field_id == SbrxFieldId(-2, 5) {
@@ -6820,37 +6564,586 @@ fn main() {
                             );
                         }
 
-                        if let Some(ref sj) = fighter_jet_instance {
-                            // Don't render fighter_jet if player is in any area (bunker, raptor nest, etc.)
-                            if current_area.is_none()
-                                && sbrx_map_system.current_field_id == fighter_jet_current_sbrx_location
-                                && (!FOG_OF_WAR_ENABLED
+                        enum WorldRenderItem {
+                            GrandCommander,
+                            RaptorInNest {
+                                origin_x: f64,
+                                origin_y: f64,
+                                width: f64,
+                                height: f64,
+                            },
+                            PlacedGroundAsset(usize),
+                            FuelPump,
+                            RacerLineup,
+                            RaceSpectators1,
+                            RaceSpectators2,
+                            RacetrackSoldier,
+                            RacetrackRaptor,
+                            InfoPost,
+                            FortSiloSurvivor,
+                            Field00Soldier,
+                            FighterJet,
+                            Survivor(usize),
+                            CrashedFighterJetSite(usize),
+                            RaptorNest(usize),
+                            CpuEntity(usize),
+                            CpuRacerBike(usize),
+                            CpuRacer(usize),
+                            PulseOrb(usize),
+                            PartyMember(FighterType),
+                            SbrxBike,
+                            Player,
+                        }
+
+                        let mut render_items: Vec<(f64, WorldRenderItem)> = Vec::new();
+
+                        if let Some(area_state) = &current_area {
+                            let (origin_x, origin_y, width, height) = match area_state.area_type {
+                                AreaType::RaptorNest => (
+                                    AREA_ORIGIN_X,
+                                    AREA_ORIGIN_Y,
+                                    AREA_WIDTH,
+                                    AREA_HEIGHT,
+                                ),
+                                AreaType::Bunker => (
+                                    BUNKER_ORIGIN_X,
+                                    BUNKER_ORIGIN_Y,
+                                    BUNKER_WIDTH,
+                                    BUNKER_HEIGHT,
+                                ),
+                            };
+
+                            if area_state.area_type == AreaType::Bunker && area_state.floor == -3 {
+                                let gc_y = BUNKER_ORIGIN_Y + BUNKER_HEIGHT / 2.0;
+                                render_items.push((gc_y, WorldRenderItem::GrandCommander));
+                            }
+
+                            if area_state.area_type == AreaType::RaptorNest && show_raptor_in_nest_graphic {
+                                let raptor_texture_height =
+                                    raptor_block_break_nest_texture.get_height() as f64;
+                                let raptor_y =
+                                    origin_y + (height - raptor_texture_height) / 2.0 - 30.0;
+                                render_items.push((
+                                    raptor_y + raptor_texture_height / 2.0,
+                                    WorldRenderItem::RaptorInNest {
+                                        origin_x,
+                                        origin_y,
+                                        width,
+                                        height,
+                                    },
+                                ));
+                            }
+                        } else {
+                            if let Some(assets_to_render) =
+                                placed_ground_assets.get(&sbrx_map_system.current_field_id)
+                            {
+                                for (idx, asset) in assets_to_render.iter().enumerate() {
+                                    if asset.x < view_l
+                                        || asset.x > view_r
+                                        || asset.y < view_t
+                                        || asset.y > view_b
+                                    {
+                                        continue;
+                                    }
+                                    if !FOG_OF_WAR_ENABLED
+                                        || fog_of_war.should_render_entity(
+                                            sbrx_map_system.current_field_id,
+                                            asset.x,
+                                            asset.y,
+                                        )
+                                    {
+                                        if let Some(texture) =
+                                            ground_asset_textures.get(&asset.texture_name)
+                                        {
+                                            let tex_h = texture.get_height() as f64;
+                                            render_items.push((
+                                                asset.y - tex_h / 2.0,
+                                                WorldRenderItem::PlacedGroundAsset(idx),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+
+                            if sbrx_map_system.current_field_id == SbrxFieldId(0, 0) {
+                                let pump_center_y =
+                                    fuel_pump.y + fuel_pump_texture.get_height() as f64 / 2.0;
+                                render_items.push((pump_center_y, WorldRenderItem::FuelPump));
+
+                                if task_system
+                                    .is_task_complete("LAND THE FIGHTERJET ON THE RACETRACK")
+                                {
+                                    render_items.push((
+                                        3100.0 - racer_lineup_texture.get_height() as f64 / 2.0,
+                                        WorldRenderItem::RacerLineup,
+                                    ));
+                                    render_items.push((
+                                        1500.0 - race_spectators_texture.get_height() as f64 / 2.0,
+                                        WorldRenderItem::RaceSpectators1,
+                                    ));
+                                    render_items.push((
+                                        1500.0 - race_spectators2_texture.get_height() as f64 / 2.0,
+                                        WorldRenderItem::RaceSpectators2,
+                                    ));
+
+                                    if show_racetrack_soldier_raptor_assets {
+                                        render_items.push((650.0, WorldRenderItem::RacetrackSoldier));
+                                        render_items.push((700.0, WorldRenderItem::RacetrackRaptor));
+                                    }
+                                }
+
+                                if !crate::config::ARENA_MODE {
+                                    render_items
+                                        .push((info_post_position.1, WorldRenderItem::InfoPost));
+
+                                    if (!FOG_OF_WAR_ENABLED
+                                        || fog_of_war.should_render_entity(
+                                            sbrx_map_system.current_field_id,
+                                            random_image_x,
+                                            random_image_y,
+                                        ))
+                                        && soldier_visible
+                                    {
+                                        render_items.push((
+                                            random_image_y,
+                                            WorldRenderItem::Field00Soldier,
+                                        ));
+                                    }
+                                }
+                            }
+
+                            if sbrx_map_system.current_field_id == SbrxFieldId(-25, 25)
+                                && !fort_silo_survivor.interaction_triggered
+                            {
+                                render_items.push((
+                                    fort_silo_survivor.y,
+                                    WorldRenderItem::FortSiloSurvivor,
+                                ));
+                            }
+
+                            if let Some(ref sj) = fighter_jet_instance {
+                                if sbrx_map_system.current_field_id
+                                    == fighter_jet_current_sbrx_location
+                                    && (!FOG_OF_WAR_ENABLED
+                                        || fog_of_war.should_render_entity(
+                                            sbrx_map_system.current_field_id,
+                                            sj.x,
+                                            sj.y,
+                                        ))
+                                {
+                                    render_items.push((sj.y, WorldRenderItem::FighterJet));
+                                }
+                            }
+
+                            if sbrx_map_system.current_field_id == SbrxFieldId(-2, 5) {
+                                if let Some(field_survivors) =
+                                    survivors.get(&sbrx_map_system.current_field_id)
+                                {
+                                    for (idx, survivor) in field_survivors.iter().enumerate() {
+                                        if !survivor.is_rescued
+                                            && survivor.x > view_l
+                                            && survivor.x < view_r
+                                            && survivor.y > view_t
+                                            && survivor.y < view_b
+                                            && (!FOG_OF_WAR_ENABLED
+                                                || fog_of_war.is_position_visible(
+                                                    sbrx_map_system.current_field_id,
+                                                    survivor.x,
+                                                    survivor.y,
+                                                ))
+                                        {
+                                            render_items.push((
+                                                survivor.y,
+                                                WorldRenderItem::Survivor(idx),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+
+                            for (idx, site) in crashed_fighter_jet_sites.iter().enumerate() {
+                                if site.sbrx_field_id == sbrx_map_system.current_field_id
+                                    && (!FOG_OF_WAR_ENABLED
+                                        || fog_of_war.should_render_entity(
+                                            sbrx_map_system.current_field_id,
+                                            site.world_x,
+                                            site.world_y,
+                                        ))
+                                {
+                                    render_items.push((
+                                        site.world_y,
+                                        WorldRenderItem::CrashedFighterJetSite(idx),
+                                    ));
+                                }
+                            }
+
+                            for (idx, nest) in raptor_nests.iter().enumerate() {
+                                if !FOG_OF_WAR_ENABLED
                                     || fog_of_war.should_render_entity(
                                         sbrx_map_system.current_field_id,
-                                        sj.x,
-                                        sj.y,
-                                    ))
-                            {
-                                sj.draw(tc, g, &fighter_jet_texture);
+                                        nest.x,
+                                        nest.y,
+                                    )
+                                {
+                                    render_items.push((nest.y, WorldRenderItem::RaptorNest(idx)));
+                                }
                             }
                         }
 
-                        if sbrx_map_system.current_field_id == SbrxFieldId(-2, 5) {
-                            if let Some(field_survivors) =
-                                survivors.get(&sbrx_map_system.current_field_id)
+                        for (idx, cpu_entity) in cpu_entities.iter().enumerate() {
+                            if cpu_entity.x < view_l
+                                || cpu_entity.x > view_r
+                                || cpu_entity.y < view_t
+                                || cpu_entity.y > view_b
                             {
-                                for survivor in field_survivors {
-                                    if !survivor.is_rescued && 
-                                       survivor.x > view_l && survivor.x < view_r && 
-                                       survivor.y > view_t && survivor.y < view_b 
-                                    {
-                                        if !FOG_OF_WAR_ENABLED
-                                            || fog_of_war.is_position_visible(
+                                continue;
+                            }
+                            if !FOG_OF_WAR_ENABLED
+                                || fog_of_war.should_render_entity(
+                                    sbrx_map_system.current_field_id,
+                                    cpu_entity.x,
+                                    cpu_entity.y,
+                                )
+                            {
+                                render_items.push((cpu_entity.y, WorldRenderItem::CpuEntity(idx)));
+                            }
+                        }
+
+                        if sbrx_map_system.current_field_id == SbrxFieldId(0, 0) {
+                            for (idx, cr) in cpu_racers.iter().enumerate() {
+                                if cr.is_crashed || cr.phase >= 2 {
+                                    render_items
+                                        .push((cr.bike_y, WorldRenderItem::CpuRacerBike(idx)));
+                                }
+                                render_items.push((cr.y, WorldRenderItem::CpuRacer(idx)));
+                            }
+                        }
+
+                        for (idx, orb) in pulse_orbs.iter().enumerate() {
+                            if orb.active {
+                                render_items.push((orb.y, WorldRenderItem::PulseOrb(idx)));
+                            }
+                        }
+
+                        if sbrx_bike.visible
+                            && current_area.is_none()
+                            && (!FOG_OF_WAR_ENABLED
+                                || fog_of_war.should_render_entity(
+                                    sbrx_map_system.current_field_id,
+                                    sbrx_bike.x,
+                                    sbrx_bike.y,
+                                ))
+                        {
+                            render_items.push((sbrx_bike.y, WorldRenderItem::SbrxBike));
+                        }
+
+                        if !is_paused {
+                            for ft in [
+                                FighterType::Racer,
+                                FighterType::Soldier,
+                                FighterType::Raptor,
+                            ] {
+                                let has_joined = match ft {
+                                    FighterType::Racer => true,
+                                    FighterType::Soldier => soldier_has_joined,
+                                    FighterType::Raptor => raptor_has_joined,
+                                };
+                                if !has_joined
+                                    || downed_fighters.contains(&ft)
+                                    || ft == fighter.fighter_type
+                                {
+                                    continue;
+                                }
+                                if let Some(member) = party_members.get(&ft) {
+                                    if member.active
+                                        && member.x >= view_l
+                                        && member.x <= view_r
+                                        && member.y >= view_t
+                                        && member.y <= view_b
+                                        && (!FOG_OF_WAR_ENABLED
+                                            || fog_of_war.should_render_entity(
                                                 sbrx_map_system.current_field_id,
-                                                survivor.x,
-                                                survivor.y,
+                                                member.x,
+                                                member.y,
+                                            ))
+                                    {
+                                        render_items
+                                            .push((member.y, WorldRenderItem::PartyMember(ft)));
+                                    }
+                                }
+                            }
+                        }
+
+                        if !is_paused {
+                            render_items.push((fighter.y, WorldRenderItem::Player));
+                        }
+
+                        render_items.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+                        for (_, item) in render_items {
+                            match item {
+                                WorldRenderItem::GrandCommander => {
+                                    let gc_tex = if grand_commander_dialogue_triggered {
+                                        &grand_commander_texture
+                                    } else {
+                                        &grand_commander_down_texture
+                                    };
+                                    let tex_w = gc_tex.get_width() as f64;
+                                    let tex_h = gc_tex.get_height() as f64;
+                                    let gc_x = BUNKER_ORIGIN_X + BUNKER_WIDTH / 2.0;
+                                    let gc_y = BUNKER_ORIGIN_Y + BUNKER_HEIGHT / 2.0;
+                                    let img_x = gc_x - tex_w / 2.0;
+                                    let img_y = gc_y - tex_h / 2.0;
+                                    image(gc_tex, tc.transform.trans(img_x, img_y), g);
+
+                                    if razor_fiend_defeated_flag
+                                        && !grand_commander_dialogue_triggered
+                                    {
+                                        let indicator_text = "[!]";
+                                        let font_size = 32;
+                                        let text_color = [1.0, 0.0, 0.0, 1.0];
+                                        let text_width =
+                                            glyphs.width(font_size, indicator_text).unwrap_or(0.0);
+                                        let text_x = gc_x - text_width / 2.0;
+                                        let text_y = img_y - 5.0;
+                                        text::Text::new_color(text_color, font_size)
+                                            .draw(
+                                                indicator_text,
+                                                &mut glyphs,
+                                                &tc.draw_state,
+                                                tc.transform.trans(text_x, text_y),
+                                                g,
                                             )
-                                        {
+                                            .ok();
+                                    }
+                                }
+                                WorldRenderItem::RaptorInNest {
+                                    origin_x,
+                                    origin_y,
+                                    width,
+                                    height,
+                                } => {
+                                    let raptor_texture_width =
+                                        raptor_block_break_nest_texture.get_width() as f64;
+                                    let raptor_texture_height =
+                                        raptor_block_break_nest_texture.get_height() as f64;
+                                    let raptor_x =
+                                        origin_x + (width - raptor_texture_width) / 2.0 + 50.0;
+                                    let raptor_y =
+                                        origin_y + (height - raptor_texture_height) / 2.0 - 30.0;
+                                    image(
+                                        &raptor_block_break_nest_texture,
+                                        tc.transform.trans(raptor_x, raptor_y),
+                                        g,
+                                    );
+                                    if raptor_is_trapped_in_nest {
+                                        let indicator_text = "[!]";
+                                        let font_size = 32;
+                                        let text_color = [1.0, 0.0, 0.0, 1.0];
+                                        let text_width =
+                                            glyphs.width(font_size, indicator_text).unwrap_or(0.0);
+                                        let text_x = raptor_x + (raptor_texture_width / 2.0)
+                                            - (text_width / 2.0);
+                                        let text_y = raptor_y - 5.0;
+                                        text::Text::new_color(text_color, font_size)
+                                            .draw(
+                                                indicator_text,
+                                                &mut glyphs,
+                                                &tc.draw_state,
+                                                tc.transform.trans(text_x, text_y),
+                                                g,
+                                            )
+                                            .ok();
+                                    }
+                                }
+                                WorldRenderItem::PlacedGroundAsset(idx) => {
+                                    if let Some(assets_to_render) =
+                                        placed_ground_assets.get(&sbrx_map_system.current_field_id)
+                                    {
+                                        if let Some(asset) = assets_to_render.get(idx) {
+                                            if let Some(texture) =
+                                                ground_asset_textures.get(&asset.texture_name)
+                                            {
+                                                let tex_w = texture.get_width() as f64;
+                                                let tex_h = texture.get_height() as f64;
+                                                let img_x = asset.x - tex_w / 2.0;
+                                                let img_y = asset.y - tex_h;
+                                                image(texture, tc.transform.trans(img_x, img_y), g);
+                                            }
+                                        }
+                                    }
+                                }
+                                WorldRenderItem::FuelPump => {
+                                    fuel_pump.draw(tc, g, &fuel_pump_texture);
+                                }
+                                WorldRenderItem::RacerLineup => {
+                                    let lineup_w = racer_lineup_texture.get_width() as f64;
+                                    let lineup_h = racer_lineup_texture.get_height() as f64;
+                                    image(
+                                        &racer_lineup_texture,
+                                        tc.transform
+                                            .trans(150.0 - lineup_w / 2.0, 3100.0 - lineup_h),
+                                        g,
+                                    );
+                                }
+                                WorldRenderItem::RaceSpectators1 => {
+                                    let spec1_w = race_spectators_texture.get_width() as f64;
+                                    let spec1_h = race_spectators_texture.get_height() as f64;
+                                    image(
+                                        &race_spectators_texture,
+                                        tc.transform.trans(1.0 - spec1_w / 2.0, 1500.0 - spec1_h),
+                                        g,
+                                    );
+                                }
+                                WorldRenderItem::RaceSpectators2 => {
+                                    let spec2_w = race_spectators2_texture.get_width() as f64;
+                                    let spec2_h = race_spectators2_texture.get_height() as f64;
+                                    image(
+                                        &race_spectators2_texture,
+                                        tc.transform
+                                            .trans(5000.0 - spec2_w / 2.0, 1500.0 - spec2_h),
+                                        g,
+                                    );
+                                }
+                                WorldRenderItem::RacetrackSoldier => {
+                                    let soldier_x = 300.0;
+                                    let soldier_y = 650.0;
+                                    let soldier_w = soldier_textures.idle.get_width() as f64;
+                                    let soldier_h = soldier_textures.idle.get_height() as f64;
+                                    image(
+                                        &soldier_textures.idle,
+                                        tc.transform.trans(
+                                            soldier_x - soldier_w / 2.0,
+                                            soldier_y - soldier_h / 2.0,
+                                        ),
+                                        g,
+                                    );
+                                    if show_racetrack_soldier_prompt {
+                                        let indicator_text = "[!]";
+                                        let font_size = 24;
+                                        let text_color = [1.0, 0.0, 0.0, 1.0];
+                                        let text_width =
+                                            glyphs.width(font_size, indicator_text).unwrap_or(0.0);
+                                        let text_x = soldier_x - text_width / 2.0;
+                                        let text_y = soldier_y - (soldier_h / 2.0) - 5.0;
+                                        text::Text::new_color(text_color, font_size)
+                                            .draw(
+                                                indicator_text,
+                                                &mut glyphs,
+                                                &tc.draw_state,
+                                                tc.transform.trans(text_x, text_y),
+                                                g,
+                                            )
+                                            .ok();
+                                    }
+                                }
+                                WorldRenderItem::RacetrackRaptor => {
+                                    let raptor_x = 275.0;
+                                    let raptor_y = 700.0;
+                                    let raptor_w = raptor_textures.idle.get_width() as f64;
+                                    let raptor_h = raptor_textures.idle.get_height() as f64;
+                                    image(
+                                        &raptor_textures.idle,
+                                        tc.transform.trans(
+                                            raptor_x - raptor_w / 2.0,
+                                            raptor_y - raptor_h / 2.0,
+                                        ),
+                                        g,
+                                    );
+                                }
+                                WorldRenderItem::InfoPost => {
+                                    let info_post_w = info_post_texture.get_width() as f64;
+                                    let info_post_h = info_post_texture.get_height() as f64;
+                                    let img_x = info_post_position.0 - info_post_w / 2.0;
+                                    let img_y = info_post_position.1 - info_post_h / 2.0;
+                                    image(
+                                        &info_post_texture,
+                                        tc.transform.trans(img_x, img_y),
+                                        g,
+                                    );
+                                    if (!racetrack_active && !racetrack_info_post_interacted)
+                                        || (racetrack_active && !finale_info_post_interacted)
+                                    {
+                                        let indicator_text = "[!]";
+                                        let font_size = 32;
+                                        let text_color = [1.0, 0.0, 0.0, 1.0];
+                                        let text_width =
+                                            glyphs.width(font_size, indicator_text).unwrap_or(0.0);
+                                        let text_x = info_post_position.0 - text_width / 2.0;
+                                        let text_y = img_y - 5.0;
+                                        text::Text::new_color(text_color, font_size)
+                                            .draw(
+                                                indicator_text,
+                                                &mut glyphs,
+                                                &tc.draw_state,
+                                                tc.transform.trans(text_x, text_y),
+                                                g,
+                                            )
+                                            .ok();
+                                    }
+                                }
+                                WorldRenderItem::FortSiloSurvivor => {
+                                    let survivor_texture = &soldier_textures.block_break;
+                                    let tex_w = survivor_texture.get_width() as f64;
+                                    let tex_h = survivor_texture.get_height() as f64;
+                                    let img_x = fort_silo_survivor.x - tex_w / 2.0;
+                                    let img_y = fort_silo_survivor.y - tex_h / 2.0;
+                                    image(survivor_texture, tc.transform.trans(img_x, img_y), g);
+
+                                    let indicator_text = "[!]";
+                                    let font_size = 24;
+                                    let text_color = [1.0, 0.0, 0.0, 1.0];
+                                    let text_width =
+                                        glyphs.width(font_size, indicator_text).unwrap_or(0.0);
+                                    let text_x = fort_silo_survivor.x - text_width / 2.0;
+                                    let text_y = fort_silo_survivor.y - (tex_h / 2.0) - 5.0;
+                                    text::Text::new_color(text_color, font_size)
+                                        .draw(
+                                            indicator_text,
+                                            &mut glyphs,
+                                            &tc.draw_state,
+                                            tc.transform.trans(text_x, text_y),
+                                            g,
+                                        )
+                                        .ok();
+                                }
+                                WorldRenderItem::Field00Soldier => {
+                                    let tex_w = soldier_textures.block_break.get_width() as f64;
+                                    let tex_h = soldier_textures.block_break.get_height() as f64;
+                                    let img_x = random_image_x - tex_w / 2.0;
+                                    let img_y = random_image_y - tex_h / 2.0;
+                                    image(
+                                        &soldier_textures.block_break,
+                                        tc.transform.trans(img_x, img_y),
+                                        g,
+                                    );
+                                    let indicator_text = "[!]";
+                                    let font_size = 24;
+                                    let text_color = [1.0, 0.0, 0.0, 1.0];
+                                    let text_width =
+                                        glyphs.width(font_size, indicator_text).unwrap_or(0.0);
+                                    let text_x = random_image_x - text_width / 2.0;
+                                    let text_y = random_image_y - (tex_h / 2.0) - 5.0;
+                                    text::Text::new_color(text_color, font_size)
+                                        .draw(
+                                            indicator_text,
+                                            &mut glyphs,
+                                            &tc.draw_state,
+                                            tc.transform.trans(text_x, text_y),
+                                            g,
+                                        )
+                                        .ok();
+                                }
+                                WorldRenderItem::FighterJet => {
+                                    if let Some(ref sj) = fighter_jet_instance {
+                                        sj.draw(tc, g, &fighter_jet_texture);
+                                    }
+                                }
+                                WorldRenderItem::Survivor(idx) => {
+                                    if let Some(field_survivors) =
+                                        survivors.get(&sbrx_map_system.current_field_id)
+                                    {
+                                        if let Some(survivor) = field_survivors.get(idx) {
                                             let texture = &fallen_soldier_texture;
                                             let tex_w = texture.get_width() as f64;
                                             let tex_h = texture.get_height() as f64;
@@ -6860,76 +7153,183 @@ fn main() {
                                         }
                                     }
                                 }
-                            }
-                        }
-
-                        for site in &crashed_fighter_jet_sites {
-                            if current_area.is_none()
-                                && site.sbrx_field_id == sbrx_map_system.current_field_id
-                                && (!FOG_OF_WAR_ENABLED
-                                    || fog_of_war.should_render_entity(
-                                        sbrx_map_system.current_field_id,
-                                        site.world_x,
-                                        site.world_y,
-                                    ))
-                            {
-                                let tex_w = crashed_fighter_jet_texture.get_width() as f64;
-                                let tex_h = crashed_fighter_jet_texture.get_height() as f64;
-                                let img_x = site.world_x - tex_w / 2.0;
-                                let img_y = site.world_y - tex_h / 2.0;
-                                image(
-                                    &crashed_fighter_jet_texture,
-                                    tc.transform.trans(img_x, img_y),
-                                    g,
-                                );
-                            }
-                        }
-                        if current_area.is_none() {
-                            for nest in &raptor_nests {
-                                if !FOG_OF_WAR_ENABLED
-                                    || fog_of_war.should_render_entity(
-                                        sbrx_map_system.current_field_id,
-                                        nest.x,
-                                        nest.y,
-                                    )
-                                {
-                                    nest.draw(tc, g, &raptor_nest_texture);
+                                WorldRenderItem::CrashedFighterJetSite(idx) => {
+                                    if let Some(site) = crashed_fighter_jet_sites.get(idx) {
+                                        let tex_w =
+                                            crashed_fighter_jet_texture.get_width() as f64;
+                                        let tex_h =
+                                            crashed_fighter_jet_texture.get_height() as f64;
+                                        let img_x = site.world_x - tex_w / 2.0;
+                                        let img_y = site.world_y - tex_h / 2.0;
+                                        image(
+                                            &crashed_fighter_jet_texture,
+                                            tc.transform.trans(img_x, img_y),
+                                            g,
+                                        );
+                                    }
                                 }
-                            }
-                        }
-                        for cpu_entity in &cpu_entities {
-                            // Frustum Culling: Skip CPUs that aren't visible
-                            if cpu_entity.x < view_l || cpu_entity.x > view_r || 
-                               cpu_entity.y < view_t || cpu_entity.y > view_b {
-                                continue;
-                            }							
-							
-                            if !FOG_OF_WAR_ENABLED
-                                || fog_of_war.should_render_entity(
-                                    sbrx_map_system.current_field_id,
-                                    cpu_entity.x,
-                                    cpu_entity.y,
-                                )
-                            {
-                                let textures_to_use = match cpu_entity.variant {
-                                    CpuVariant::GiantMantis => &mantis_cpu_textures,
-                                    CpuVariant::BloodIdol => &blood_idol_cpu_textures,
-                                    CpuVariant::Rattlesnake => &rattlesnake_cpu_textures,
-                                    CpuVariant::DeadlyHornet => &deadly_hornet_cpu_textures,
-                                    CpuVariant::Raptor => &raptor_cpu_textures,
-                                    CpuVariant::TRex => &t_rex_cpu_textures,
-                                    CpuVariant::VoidTempest => &void_tempest_cpu_textures,
-                                    CpuVariant::LightReaver => &light_reaver_cpu_textures,
-                                    CpuVariant::NightReaver => &night_reaver_cpu_textures,
-                                    CpuVariant::RazorFiend => &razor_fiend_cpu_textures,
-                                };
-                                cpu_entity.draw(tc, g, textures_to_use);
-                            }
-                        }
-						
-                        if sbrx_map_system.current_field_id == SbrxFieldId(0, 0) {
-                            for cr in &cpu_racers {
-                                cr.draw(tc, g, &racer2_textures, &sbrx_bike_crashed_texture);
+                                WorldRenderItem::RaptorNest(idx) => {
+                                    if let Some(nest) = raptor_nests.get(idx) {
+                                        nest.draw(tc, g, &raptor_nest_texture);
+                                    }
+                                }
+                                WorldRenderItem::CpuEntity(idx) => {
+                                    if let Some(cpu_entity) = cpu_entities.get(idx) {
+                                        let textures_to_use = match cpu_entity.variant {
+                                            CpuVariant::GiantMantis => &mantis_cpu_textures,
+                                            CpuVariant::BloodIdol => &blood_idol_cpu_textures,
+                                            CpuVariant::Rattlesnake => &rattlesnake_cpu_textures,
+                                            CpuVariant::DeadlyHornet => &deadly_hornet_cpu_textures,
+                                            CpuVariant::Raptor => &raptor_cpu_textures,
+                                            CpuVariant::TRex => &t_rex_cpu_textures,
+                                            CpuVariant::VoidTempest => &void_tempest_cpu_textures,
+                                            CpuVariant::LightReaver => &light_reaver_cpu_textures,
+                                            CpuVariant::NightReaver => &night_reaver_cpu_textures,
+                                            CpuVariant::RazorFiend => &razor_fiend_cpu_textures,
+                                        };
+                                        cpu_entity.draw(tc, g, textures_to_use);
+                                    }
+                                }
+                                WorldRenderItem::CpuRacerBike(idx) => {
+                                    if let Some(cr) = cpu_racers.get(idx) {
+                                        cr.draw_crashed_bike(tc, g, &sbrx_bike_crashed_texture);
+                                    }
+                                }
+                                WorldRenderItem::CpuRacer(idx) => {
+                                    if let Some(cr) = cpu_racers.get(idx) {
+                                        cr.draw_racer(tc, g, &racer2_textures);
+                                    }
+                                }
+                                WorldRenderItem::PulseOrb(idx) => {
+                                    if let Some(orb) = pulse_orbs.get(idx) {
+                                        orb.draw(tc, g, &pulse_orb_texture);
+                                    }
+                                }
+                                WorldRenderItem::PartyMember(ft) => {
+                                    if let Some(member) = party_members.get(&ft) {
+                                        let textures_to_use = match ft {
+                                            FighterType::Racer => {
+                                                if fighter.racer_variant == 1 {
+                                                    &racer2_textures
+                                                } else {
+                                                    &racer_textures
+                                                }
+                                            }
+                                            FighterType::Soldier => &soldier_textures,
+                                            FighterType::Raptor => &raptor_textures,
+                                        };
+                                        let member_stats = fighter_stats_map
+                                            .get(&ft)
+                                            .copied()
+                                            .unwrap_or_else(|| match ft {
+                                                FighterType::Racer => {
+                                                    combat::stats::RACER_LVL1_STATS
+                                                }
+                                                FighterType::Soldier => {
+                                                    combat::stats::SOLDIER_LVL1_STATS
+                                                }
+                                                FighterType::Raptor => {
+                                                    combat::stats::RAPTOR_LVL1_STATS
+                                                }
+                                            });
+                                        let max_hp = member_stats.defense.hp;
+                                        let current_hp =
+                                            *fighter_hp_map.get(&ft).unwrap_or(&max_hp);
+                                        member.draw(tc, g, textures_to_use, current_hp, max_hp);
+                                    }
+                                }
+                                WorldRenderItem::SbrxBike => {
+                                    let vehicle_texture_to_draw =
+                                        match (fighter.fighter_type, sbrx_bike.is_crashed) {
+                                            (FighterType::Soldier, false) => {
+                                                Some(&sbrx_quad_texture)
+                                            }
+                                            (FighterType::Soldier, true) => {
+                                                Some(&sbrx_quad_crashed_texture)
+                                            }
+                                            (_, false) => Some(&sbrx_bike_texture),
+                                            (_, true) => Some(&sbrx_bike_crashed_texture),
+                                        };
+
+                                    if let Some(vehicle_texture) = vehicle_texture_to_draw {
+                                        image(
+                                            vehicle_texture,
+                                            tc.transform.trans(
+                                                sbrx_bike.x - vehicle_texture.get_width() as f64 / 2.0,
+                                                sbrx_bike.y
+                                                    - vehicle_texture.get_height() as f64 / 2.0,
+                                            ),
+                                            g,
+                                        );
+                                    }
+
+                                    if !FOG_OF_WAR_ENABLED
+                                        || fog_of_war.is_position_visible(
+                                            sbrx_map_system.current_field_id,
+                                            sbrx_bike.x,
+                                            sbrx_bike.y,
+                                        )
+                                    {
+                                        fighter.draw_bike_interaction_indicator(
+                                            oc,
+                                            g,
+                                            sbrx_bike.x,
+                                            sbrx_bike.y,
+                                            sbrx_bike.visible,
+                                        );
+                                    }
+                                }
+                                WorldRenderItem::Player => {
+                                    let (wmxr, _) = screen_to_world(&camera, mouse_x, mouse_y);
+                                    let flip = if finisher_state.active {
+                                        finisher_state.target_x < finisher_state.start_x
+                                    } else {
+                                        wmxr < fighter.x
+                                    };
+                                    let sw = current_racer_texture.get_width() as f64;
+                                    let sh = current_racer_texture.get_height() as f64;
+                                    let idx = fighter.x - sw / 2.0;
+                                    let idy = fighter.y - sh / 2.0;
+
+                                    if fighter.invincible_timer > 1.0
+                                        && fighter.stun_timer <= 0.0
+                                        && fighter.knockback_duration <= 0.0
+                                        && !block_system.is_stun_locked()
+                                    {
+                                        let tex_w = atomic_state_texture.get_width() as f64;
+                                        let tex_h = atomic_state_texture.get_height() as f64;
+                                        image(
+                                            &atomic_state_texture,
+                                            tc.transform.trans(
+                                                fighter.x - tex_w / 2.0,
+                                                fighter.y - tex_h / 2.0,
+                                            ),
+                                            g,
+                                        );
+                                    }
+
+                                    let mut dtf = tc.transform.trans(idx, idy);
+                                    if flip {
+                                        dtf = tc.transform.trans(idx + sw, idy).scale(-1.0, 1.0);
+                                    }
+                                    image(current_racer_texture, dtf, g);
+                                    fighter.draw_health_bar(tc, g);
+
+                                    if fighter.fighter_type == FighterType::Racer
+                                        && fighter.boost_indicator_timer > 0.0
+                                    {
+                                        let indicator_tex = if fighter.boost {
+                                            &set_boost_texture
+                                        } else {
+                                            &set_ranged_texture
+                                        };
+                                        let ind_w = indicator_tex.get_width() as f64;
+                                        let _ind_h = indicator_tex.get_height() as f64;
+                                        let ind_x = fighter.x - ind_w / 2.0;
+                                        let ind_y = fighter.y - 125.0;
+                                        image(indicator_tex, tc.transform.trans(ind_x, ind_y), g);
+                                    }
+                                }
                             }
                         }						
 
@@ -6949,10 +7349,6 @@ fn main() {
                                 tc.transform.trans(img_x, img_y),
                                 g,
                             );
-                        }
-
-                        for orb in &pulse_orbs {
-                            orb.draw(tc, g, &pulse_orb_texture);
                         }
 
                         for effect in &active_kinetic_strike_effects {
@@ -7090,59 +7486,6 @@ fn main() {
                             polygon(color, &points, tc.transform, g);
                         }
 
-                        // Draw bike/vehicles AFTER entities but BEFORE player
-                        if sbrx_bike.visible
-                            && (!FOG_OF_WAR_ENABLED
-                                || fog_of_war.should_render_entity(
-                                    sbrx_map_system.current_field_id,
-                                    sbrx_bike.x,
-                                    sbrx_bike.y,
-                                ))
-                        {
-                            // Don't render bike in area instances
-                            let should_render_bike = if let Some(ref _area_state) = current_area {
-                                false // Never render bike in any area
-                            } else {
-                                true // Render normally in open world
-                            };
-
-                            if should_render_bike {
-                                let vehicle_texture_to_draw = match (fighter.fighter_type, sbrx_bike.is_crashed) {
-                                    (FighterType::Soldier, false) => Some(&sbrx_quad_texture),
-                                    (FighterType::Soldier, true) => Some(&sbrx_quad_crashed_texture),
-                                    (_, false) => Some(&sbrx_bike_texture),
-                                    (_, true) => Some(&sbrx_bike_crashed_texture),
-                                };
-
-                                if let Some(vehicle_texture) = vehicle_texture_to_draw {
-                                    image(
-                                        vehicle_texture,
-                                        tc.transform.trans(
-                                            sbrx_bike.x - vehicle_texture.get_width() as f64 / 2.0,
-                                            sbrx_bike.y - vehicle_texture.get_height() as f64 / 2.0,
-                                        ),
-                                        g,
-                                    );
-                                }
-
-                                if !FOG_OF_WAR_ENABLED
-                                    || fog_of_war.is_position_visible(
-                                        sbrx_map_system.current_field_id,
-                                        sbrx_bike.x,
-                                        sbrx_bike.y,
-                                    )
-                                {
-                                    fighter.draw_bike_interaction_indicator(
-                                        oc,
-                                        g,
-                                        sbrx_bike.x,
-                                        sbrx_bike.y,
-                                        sbrx_bike.visible,
-                                    );
-                                }
-                            }
-                        }
-
                         spheres.iter().for_each(|s| {
                             if !s.exploding && !s.has_exploded {
                                 ellipse(
@@ -7172,58 +7515,6 @@ fn main() {
                                 );
                             }
                         });
-                        if !is_paused {
-                            let (wmxr, _) = screen_to_world(&camera, mouse_x, mouse_y);
-                            let flip = if finisher_state.active {
-                                finisher_state.target_x < finisher_state.start_x
-                            } else {
-                                wmxr < fighter.x
-                            };
-                            let sw = current_racer_texture.get_width() as f64;
-                            let sh = current_racer_texture.get_height() as f64;
-                            let idx = fighter.x - sw / 2.0;
-                            let idy = fighter.y - sh / 2.0;
-							
-                            // Display Atomic State visual beneath player if Invincible 
-                            // Logic: Prevent during stun recovery (stun_timer/knockback) and block-break.
-                            // Added check: Only show if timer > 1.0s to prevent showing during the 1s post-collision penalty.
-                            if fighter.invincible_timer > 1.0 
-                                && fighter.stun_timer <= 0.0 
-                                && fighter.knockback_duration <= 0.0 
-                                && !block_system.is_stun_locked() 
-                            {
-                                let tex_w = atomic_state_texture.get_width() as f64;
-                                let tex_h = atomic_state_texture.get_height() as f64;
-                                // Center the effect on the player's position
-                                image(&atomic_state_texture, tc.transform.trans(fighter.x - tex_w / 2.0, fighter.y - tex_h / 2.0), g);
-                            }							
-							
-                            let mut dtf = tc.transform.trans(idx, idy);
-                            if flip {
-                                dtf = tc.transform.trans(idx + sw, idy).scale(-1.0, 1.0);
-                            }
-                            image(current_racer_texture, dtf, g);
-                            fighter.draw_health_bar(tc, g);
-							
-                            // Draw Shift Function Indicator (Boost/Ranged)
-                            if fighter.fighter_type == FighterType::Racer && fighter.boost_indicator_timer > 0.0 {
-                                let indicator_tex = if fighter.boost {
-                                    &set_boost_texture
-                                } else {
-                                    &set_ranged_texture
-                                };
-                                
-                                // Position over HP bar (approx 80px above player as per draw_health_bar)
-                                // draw_health_bar puts bar at fighter.y - 80.0
-                                // We'll put this slightly above that
-                                let ind_w = indicator_tex.get_width() as f64;
-                                let _ind_h = indicator_tex.get_height() as f64;
-                                let ind_x = fighter.x - ind_w / 2.0;
-                                let ind_y = fighter.y - 125.0; // Above HP bar
-                                
-                                image(indicator_tex, tc.transform.trans(ind_x, ind_y), g);
-                            }							
-                        }
                         // Show fatigue icon as soon as stun ends (during vulnerability) and through the fatigue period.
                         if block_system.block_fatigue
                             || (block_system.block_broken && block_system.stun_lock_timer <= 0.0)
@@ -9307,22 +9598,22 @@ fn main() {
                                                 chatbox.add_interaction(vec![
                                                     //("ATOMIC-STATE", MessageType::Warning),
                                                 ]);
-                                            }											
- 
+                                            }
+
                                             if CPU_ENABLED {
                                                 for cpu in cpu_entities.iter_mut() {
                                                     if cpu.entity_state == EntityState::Friendly {
                                                         continue;
-                                                    }													
-													
-													if check_line_collision(ix, iy, cex, cey, cpu.x, cpu.y) {
-														let mut rush_damage = fighter.melee_damage; // * effectiveness_multiplier;
-														// 25% damage boost while ATOMIC-STATE is active
-														if fighter.invincible_timer > 1.0 {
-															rush_damage *= 1.25;
-														}
+                                                    }
+
+                                                    if check_line_collision(ix, iy, cex, cey, cpu.x, cpu.y) {
+                                                        let mut rush_damage = fighter.melee_damage;
+                                                        // 25% damage boost while ATOMIC-STATE is active
+                                                        if fighter.invincible_timer > 1.0 {
+                                                            rush_damage *= 1.25;
+                                                        }
                                                         cpu.current_hp -= rush_damage;
- 
+
                                                         damage_texts.push(DamageText {
                                                             text: format!("{:.0}", rush_damage),
                                                             x: cpu.x,
@@ -9330,7 +9621,7 @@ fn main() {
                                                             color: if fighter.invincible_timer > 1.0 { [0.7, 1.0, 0.0, 1.0] } else { [1.0, 1.0, 0.0, 1.0] },
                                                             lifetime: 0.25,
                                                         });
- 
+
                                                         use crate::entities::cpu_entity::BleedEffect;
                                                         cpu.bleed_effect = Some(BleedEffect::new(50.0 * effectiveness_multiplier));
                                                         damage_texts.push(DamageText {
@@ -9340,27 +9631,27 @@ fn main() {
                                                             color: [1.0, 0.0, 0.0, 1.0],
                                                             lifetime: 0.5,
                                                         });
- 
+
                                                         if !cpu.is_dead() {
                                                             cpu.apply_knockback(ix, iy, 400.0 * effectiveness_multiplier);
                                                         }
                                                     }
                                                 }
-												
+
                                                 if sbrx_map_system.current_field_id == SbrxFieldId(0, 0) {
                                                     for cr in cpu_racers.iter_mut() {
                                                         if cr.is_crashed { continue; }
-														if cr.entity_state == EntityState::Friendly { continue; }
+                                                        if cr.entity_state == EntityState::Friendly { continue; }
                                                         if check_line_collision(ix, iy, cex, cey, cr.x, cr.y) {
                                                             if cr.entity_state == EntityState::Neutral {
                                                                 cr.entity_state = EntityState::Hostile;
-                                                            }															
+                                                            }
                                                             let mut rush_damage = fighter.melee_damage;
                                                             if fighter.invincible_timer > 1.0 {
                                                                 rush_damage *= 1.25;
                                                             }
                                                             cr.current_hp -= rush_damage;
- 
+
                                                             damage_texts.push(DamageText {
                                                                 text: format!("{:.0}", rush_damage),
                                                                 x: cr.x,
@@ -9368,7 +9659,7 @@ fn main() {
                                                                 color: if fighter.invincible_timer > 1.0 { [0.7, 1.0, 0.0, 1.0] } else { [1.0, 1.0, 0.0, 1.0] },
                                                                 lifetime: 0.25,
                                                             });
- 
+
                                                             use crate::entities::cpu_entity::BleedEffect;
                                                             cr.bleed_effect = Some(BleedEffect::new(50.0 * effectiveness_multiplier));
                                                             damage_texts.push(DamageText {
@@ -9378,7 +9669,7 @@ fn main() {
                                                                 color: [1.0, 0.0, 0.0, 1.0],
                                                                 lifetime: 0.5,
                                                             });
- 
+
                                                             if cr.current_hp > 0.0 {
                                                                 let kx = cr.x - ix;
                                                                 let ky = cr.y - iy;
@@ -9392,17 +9683,17 @@ fn main() {
                                                             }
                                                         }
                                                     }
-                                                }												
+                                                }
                                             }
                                             fighter.x = rex;
                                             fighter.y = rey;
                                         }
- 
+
                                         current_racer_texture = current_rush_texture;
                                         rush_active = true;
                                         rush_timer = rush_duration;
                                         rush_cooldown = if fighter.state == RacerState::OnBike { 0.75 } else { 0.5 };
- 
+
                                         let slx = fighter.x + ndx * (rush_distance * 0.5);
                                         let sly = fighter.y + ndy * (rush_distance * 0.5);
                                         strike.trigger(slx, sly);
@@ -9412,7 +9703,7 @@ fn main() {
                                         movement_active = false;
                                         backpedal_active = false;
                                         current_movement_direction = MovementDirection::None;
- 
+
                                         // Apply KineticStrikeEffect visual (same as kinetic_strike)
                                         let texture_index = if intake_count <= 10 {
                                             0 // Green
@@ -9422,15 +9713,13 @@ fn main() {
                                             2 // Red
                                         };
                                         active_kinetic_strike_effects.push(KineticStrikeEffectInstance {
-                                            //x: fighter.x, // end point
-                                            //y: fighter.y, // end point
-                                            x: ix,  // Starting position
-                                            y: iy,  // Starting position											
+                                            x: ix,
+                                            y: iy,
                                             lifetime: 0.25,
                                             max_lifetime: 0.25,
                                             texture_index,
                                         });
-										
+
                                         // Add speed lines from start to end point
                                         kinetic_rush_lines.push(KineticRushLine {
                                             start_x: ix,
@@ -9439,8 +9728,8 @@ fn main() {
                                             end_y: fighter.y,
                                             lifetime: 0.25,
                                             max_lifetime: 0.25,
-                                        });										
- 
+                                        });
+
                                         // Consume blocks and trigger fatigue (same as kinetic_strike)
                                         block_system.block_count = 0;
                                         block_system.block_count_float = 0.0;
@@ -9448,7 +9737,7 @@ fn main() {
                                         block_system.fatigue_timer = 1.5;
                                         block_system.kinetic_intake_count = 0;
                                         block_system.deactivate();
- 
+
                                         combo_system.start_timer_after_kinetic_strike();
                                     }
                                 } else if rush_cooldown <= 0.0 && !block_system.active {
@@ -9614,6 +9903,22 @@ fn main() {
                                     && !downed_fighters.contains(&FighterType::Racer)
                                     && fighter.state != RacerState::OnBike
                                 {
+                                    let prev_type = fighter.fighter_type;
+                                    if let Some(prev_member) = party_members.get_mut(&prev_type) {
+                                        prev_member.x = fighter.x;
+                                        prev_member.y = fighter.y;
+                                        prev_member.active = true;
+                                        prev_member.movement_active = false;
+                                    }
+                                    if let Some(next_member) =
+                                        party_members.get_mut(&FighterType::Racer)
+                                    {
+                                        if next_member.active {
+                                            fighter.x = next_member.x;
+                                            fighter.y = next_member.y;
+                                        }
+                                        next_member.active = false;
+                                    }
                                     fighter_hp_map.insert(fighter.fighter_type, fighter.current_hp);
                                     // Store previous combat mode before switching
                                     let new_radius =
@@ -9687,6 +9992,22 @@ fn main() {
                                     && !downed_fighters.contains(&FighterType::Soldier)
                                     && fighter.state != RacerState::OnBike
                                 {
+                                    let prev_type = fighter.fighter_type;
+                                    if let Some(prev_member) = party_members.get_mut(&prev_type) {
+                                        prev_member.x = fighter.x;
+                                        prev_member.y = fighter.y;
+                                        prev_member.active = true;
+                                        prev_member.movement_active = false;
+                                    }
+                                    if let Some(next_member) =
+                                        party_members.get_mut(&FighterType::Soldier)
+                                    {
+                                        if next_member.active {
+                                            fighter.x = next_member.x;
+                                            fighter.y = next_member.y;
+                                        }
+                                        next_member.active = false;
+                                    }
                                     fighter_hp_map.insert(fighter.fighter_type, fighter.current_hp);
                                     // Store previous combat mode before switching
                                     let new_radius =
@@ -9761,6 +10082,22 @@ fn main() {
                                     && !downed_fighters.contains(&FighterType::Raptor)
                                     && fighter.state != RacerState::OnBike
                                 {
+                                    let prev_type = fighter.fighter_type;
+                                    if let Some(prev_member) = party_members.get_mut(&prev_type) {
+                                        prev_member.x = fighter.x;
+                                        prev_member.y = fighter.y;
+                                        prev_member.active = true;
+                                        prev_member.movement_active = false;
+                                    }
+                                    if let Some(next_member) =
+                                        party_members.get_mut(&FighterType::Raptor)
+                                    {
+                                        if next_member.active {
+                                            fighter.x = next_member.x;
+                                            fighter.y = next_member.y;
+                                        }
+                                        next_member.active = false;
+                                    }
                                     fighter_hp_map.insert(fighter.fighter_type, fighter.current_hp);
                                     let new_radius =
                                         fighter.switch_fighter_type(FighterType::Raptor);
@@ -11244,6 +11581,13 @@ fn main() {
                                 soldier_rapid_fire_timer = 0.0;								
 								
                                 audio_manager.play_sound_effect("death").ok();
+                                if let Some(next_member) = party_members.get_mut(&target_fighter) {
+                                    if next_member.active {
+                                        fighter.x = next_member.x;
+                                        fighter.y = next_member.y;
+                                    }
+                                    next_member.active = false;
+                                }
                                 fighter_hp_map.insert(fighter.fighter_type, fighter.current_hp);
                                 let new_radius = fighter.switch_fighter_type(target_fighter);
                                 fixed_crater.radius = new_radius;
@@ -12407,5 +12751,5 @@ fn main() {
 		text::Text::new_color(border_color, font_size).draw(rmb_text, glyphs, &c.draw_state, c.transform.trans(text_x, text_y), g).ok();
 	}	
 	
-    println!("sbrx0.2.30 Game loop ended.");
+    println!("sbrx0.2.31 Game loop ended.");
 }
