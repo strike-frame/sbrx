@@ -1,3 +1,4 @@
+use crate::audio::AudioManager;
 use crate::combat::stats::Stats;
 use crate::config::boundaries::{MAX_X, MAX_Y, MIN_X, MIN_Y};
 use crate::entities::cpu_entity::CpuEntity;
@@ -36,6 +37,10 @@ pub struct PartyMember {
     pub ranged_anim_timer: f64,
     pub ranged_target_x: f64,
     pub ranged_target_y: f64,
+    pub pending_sfx_name: Option<&'static str>,
+    pub pending_sfx_remaining: u8,
+    pub pending_sfx_timer: f64,
+    pub pending_sfx_interval: f64,
 }
 
 impl PartyMember {
@@ -53,6 +58,10 @@ impl PartyMember {
             ranged_anim_timer: 0.0,
             ranged_target_x: 0.0,
             ranged_target_y: 0.0,
+            pending_sfx_name: None,
+            pending_sfx_remaining: 0,
+            pending_sfx_timer: 0.0,
+            pending_sfx_interval: 0.0,
         }
     }
 
@@ -75,9 +84,21 @@ impl PartyMember {
         stats: &Stats,
         cpu_entities: &[CpuEntity],
         in_area: bool,
+        audio_manager: &AudioManager,
     ) -> Option<PartyMemberHit> {
         if !self.active {
             self.place_near(leader_x, leader_y, slot_index);
+        }
+
+        if self.pending_sfx_remaining > 0 {
+            self.pending_sfx_timer -= dt;
+            if self.pending_sfx_timer <= 0.0 {
+                if let Some(sfx) = self.pending_sfx_name {
+                    audio_manager.play_sound_effect(sfx).ok();
+                }
+                self.pending_sfx_remaining -= 1;
+                self.pending_sfx_timer = self.pending_sfx_interval;
+            }
         }
 
         if self.attack_cooldown > 0.0 {
@@ -143,9 +164,14 @@ impl PartyMember {
             } else if self.attack_cooldown <= 0.0 {
                 self.attack_cooldown = BASIC_ATTACK_COOLDOWN;
                 if is_ranged_fighter && dist > MELEE_RANGE {
-                    self.ranged_anim_timer = 0.2;
+                    self.ranged_anim_timer = 0.24;
                     self.ranged_target_x = target.x;
                     self.ranged_target_y = target.y;
+                    audio_manager.play_sound_effect("firearm").ok();
+                    self.pending_sfx_name = Some("firearm");
+                    self.pending_sfx_remaining = 2;
+                    self.pending_sfx_interval = 0.08;
+                    self.pending_sfx_timer = 0.08;
                     hit = Some(PartyMemberHit {
                         cpu_index: target_idx,
                         damage: stats.attack.ranged_damage,
@@ -156,6 +182,15 @@ impl PartyMember {
                 } else {
                     self.attack_anim_timer = 0.25;
                     self.attack_frame = 0;
+                    let melee_sfx = match self.fighter_type {
+                        FighterType::Raptor => "mantis_attack",
+                        _ => "melee",
+                    };
+                    audio_manager.play_sound_effect(melee_sfx).ok();
+                    self.pending_sfx_name = Some(melee_sfx);
+                    self.pending_sfx_remaining = 1;
+                    self.pending_sfx_interval = 0.12;
+                    self.pending_sfx_timer = 0.12;
                     hit = Some(PartyMemberHit {
                         cpu_index: target_idx,
                         damage: stats.attack.melee_damage,

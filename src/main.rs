@@ -225,6 +225,7 @@ struct FinisherState {
     active: bool,
     stage: u8,
     timer: f64,
+    cooldown: f64,
     start_x: f64,
     start_y: f64,
     target_x: f64,
@@ -461,7 +462,7 @@ fn handle_melee_strike<'a>(
                     }					
 
                     let text_color = if fighter.invincible_timer > 1.0 {
-                        [0.7, 1.0, 0.0, 1.0] // yellow-green — ATOMIC-STATE active
+                        [0.7, 1.0, 0.0, 1.0] // yellow-green â€” ATOMIC-STATE active
                     } else if was_point_hit && result.is_combo_finisher {
                         [0.0, 1.0, 0.0, 1.0]
                     } else if was_point_hit {
@@ -1500,6 +1501,7 @@ fn main() {
         active: false,
         stage: 0,
         timer: 0.0,
+        cooldown: 0.0,
         start_x: 0.0,
         start_y: 0.0,
         target_x: 0.0,
@@ -2163,6 +2165,9 @@ fn main() {
 					sbrx_bike.update(dt);
 
                     if !is_paused {
+                        if finisher_state.cooldown > 0.0 {
+                            finisher_state.cooldown = (finisher_state.cooldown - dt).max(0.0);
+                        }
                         // --- RACER FINISHER SEQUENCE ---
                         if finisher_state.active {
                             finisher_state.timer -= dt;
@@ -5496,6 +5501,7 @@ fn main() {
                                         &member_stats,
                                         &cpu_entities,
                                         in_area_now,
+                                        &audio_manager,
                                     ) {
                                         if let Some(cpu) = cpu_entities.get_mut(hit.cpu_index) {
                                             cpu.current_hp -= hit.damage;
@@ -7414,22 +7420,22 @@ fn main() {
 								
 /*								
 (1.0, 3.0, [1.0, 1.0, 1.0, 0.9], 2.0),   // Main white line [KINETIC_RUSH SPEED LINES]
-  │    │     │    │    │    │     │
-  │    │     │    │    │    │     └── w (width): Line thickness in pixels (2.0 = thickest)
-  │    │     │    │    │    │
-  │    │     │    │    │    └── A (alpha): Opacity (0.9 = 90% visible)
-  │    │     │    │    │
-  │    │     │    │    └── B (blue): Blue color component (0.0-1.0)
-  │    │     │    │
-  │    │     │    └── G (green): Green color component (0.0-1.0)
-  │    │     │
-  │    │     └── R (red): Red color component (0.0-1.0)
-  │    │
-  │    └── ofr (offset range): Random offset in pixels (-3.0 to +3.0)
-  │                            Smaller = lines stay closer together
-  │                            Larger = lines spread out more (jittery effect)
-  │
-  └── lm (length multiplier): How far the line extends (1.0 = full distance)
+  â”‚    â”‚     â”‚    â”‚    â”‚    â”‚     â”‚
+  â”‚    â”‚     â”‚    â”‚    â”‚    â”‚     â””â”€â”€ w (width): Line thickness in pixels (2.0 = thickest)
+  â”‚    â”‚     â”‚    â”‚    â”‚    â”‚
+  â”‚    â”‚     â”‚    â”‚    â”‚    â””â”€â”€ A (alpha): Opacity (0.9 = 90% visible)
+  â”‚    â”‚     â”‚    â”‚    â”‚
+  â”‚    â”‚     â”‚    â”‚    â””â”€â”€ B (blue): Blue color component (0.0-1.0)
+  â”‚    â”‚     â”‚    â”‚
+  â”‚    â”‚     â”‚    â””â”€â”€ G (green): Green color component (0.0-1.0)
+  â”‚    â”‚     â”‚
+  â”‚    â”‚     â””â”€â”€ R (red): Red color component (0.0-1.0)
+  â”‚    â”‚
+  â”‚    â””â”€â”€ ofr (offset range): Random offset in pixels (-3.0 to +3.0)
+  â”‚                            Smaller = lines stay closer together
+  â”‚                            Larger = lines spread out more (jittery effect)
+  â”‚
+  â””â”€â”€ lm (length multiplier): How far the line extends (1.0 = full distance)
                               0.7 would make the line 70% of the full length								
 */                                
 
@@ -9181,6 +9187,7 @@ fn main() {
                             if !is_paused
                                 && fighter.fighter_type == FighterType::Racer
                                 && !finisher_state.active
+                                && finisher_state.cooldown <= 0.0
 								//&& (mouse_lmb_pressed || lmb_held) // ENABLES [lmb]+[F]
                                 && !mouse_rmb_pressed
                                 && !block_system.rmb_held
@@ -9236,6 +9243,7 @@ fn main() {
                                     finisher_state.active = true;
                                     finisher_state.stage = 1;
                                     finisher_state.timer = 0.12;
+                                    finisher_state.cooldown = 2.5;
                                     finisher_state.start_x = fighter.x;
                                     finisher_state.start_y = fighter.y;
                                     finisher_state.target_x = wmx;
@@ -11155,6 +11163,7 @@ fn main() {
                     let saved_kill_counters = fighter.kill_counters.clone();
                     let saved_levels = fighter.levels.clone();
                     let saved_stat_points = fighter.stat_points_to_spend.clone();
+                    let saved_racer_variant = fighter.racer_variant;
 
                     // Use fixed spawn point for Racetrack, otherwise use last entry point
                     let spawn_point = if sbrx_map_system.current_field_id == SbrxFieldId(0, 0) {
@@ -11169,6 +11178,10 @@ fn main() {
                     fighter.kill_counters = saved_kill_counters;
                     fighter.levels = saved_levels;
                     fighter.stat_points_to_spend = saved_stat_points;
+                    fighter.racer_variant = saved_racer_variant;
+                    for member in party_members.values_mut() {
+                        member.active = false;
+                    }
 
                     // Reload the Racer's leveled-up stats from the persistent map
 					let racer_stats = base_fighter_stats_map
