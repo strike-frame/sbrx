@@ -1,4 +1,4 @@
-// Copyright (C) 2025 IJB <strike_radius@protonmail.com>
+﻿// Copyright (C) 2025 IJB <strike_radius@protonmail.com>
 //
 // This file is part of sbrx.
 //
@@ -28,6 +28,7 @@ mod combat;
 mod config;
 mod entities;
 mod game_state;
+mod inventory;
 mod graphics;
 mod map_system;
 mod utils;
@@ -80,6 +81,7 @@ use crate::entities::cpu_entity::VisualEffect;
 use crate::game_state::{
     CombatMode, DeathType, FighterType, GameState, MovementDirection, RacerState,
 };
+use crate::inventory::{Inventory, ItemDrop};
 use crate::vehicle::fighter_jet::FighterJet;
 use entities::cpu_entity::{CpuEntity, CpuVariant};
 use entities::fighter::Fighter;
@@ -348,6 +350,8 @@ fn handle_melee_strike<'a>(
     damage_texts: &mut Vec<DamageText>,
 	is_paused: bool,
 	current_field: SbrxFieldId,
+    item_drops: &mut Vec<ItemDrop>,
+    inventory: &mut Inventory,
 ) {
     let (mut wmx, mut wmy) = screen_to_world(camera, mouse_x, mouse_y);
     let dx = wmx - fixed_crater.x;
@@ -390,6 +394,43 @@ fn handle_melee_strike<'a>(
         };
         *frontal_strike_timer = 0.1;
         *frontal_strike_angle = (wmy - fighter.y).atan2(wmx - fighter.x);
+
+        if !is_paused {
+            let mut picked_indices = Vec::new();
+            for (idx, drop) in item_drops.iter().enumerate() {
+                if drop.field_id != current_field {
+                    continue;
+                }
+                let dist_from_player =
+                    ((drop.x - fighter.x).powi(2) + (drop.y - fighter.y).powi(2)).sqrt();
+                if dist_from_player <= fixed_crater.radius {
+                    let sdx = wmx - drop.x;
+                    let sdy = wmy - drop.y;
+                    let point_hit = (sdx * sdx + sdy * sdy).sqrt() < COLLISION_THRESHOLD;
+                    let mouse_vec_x = wmx - fighter.x;
+                    let mouse_vec_y = wmy - fighter.y;
+                    let drop_vec_x = drop.x - fighter.x;
+                    let drop_vec_y = drop.y - fighter.y;
+                    let frontal_hit = (mouse_vec_x * drop_vec_x + mouse_vec_y * drop_vec_y) > 0.0;
+                    if point_hit || frontal_hit {
+                        picked_indices.push(idx);
+                    }
+                }
+            }
+            for idx in picked_indices.into_iter().rev() {
+                let drop = item_drops.remove(idx);
+                inventory.add_item(&drop.item_name);
+                if damage_texts.len() < 100 {
+                    damage_texts.push(DamageText {
+                        text: format!("+{}", drop.item_name),
+                        x: drop.x,
+                        y: drop.y - 30.0,
+                        color: [1.0, 1.0, 1.0, 1.0],
+                        lifetime: 0.6,
+                    });
+                }
+            }
+        }
 
         if CPU_ENABLED && !is_paused {
             let mut point_damage = fighter.melee_damage * result.damage_multiplier;
@@ -462,7 +503,7 @@ fn handle_melee_strike<'a>(
                     }					
 
                     let text_color = if fighter.invincible_timer > 1.0 {
-                        [0.7, 1.0, 0.0, 1.0] // yellow-green â€” ATOMIC-STATE active
+                        [0.7, 1.0, 0.0, 1.0] // yellow-green Ã¢â‚¬â€ ATOMIC-STATE active
                     } else if was_point_hit && result.is_combo_finisher {
                         [0.0, 1.0, 0.0, 1.0]
                     } else if was_point_hit {
@@ -1654,6 +1695,8 @@ fn main() {
     );
     let mut prev_party_field_id = sbrx_map_system.current_field_id;
     let mut prev_party_in_area = current_area.is_some();
+    let mut inventory = Inventory::new();
+    let mut item_drops: Vec<ItemDrop> = Vec::new();
 
     // Field restriction system
     let get_allowed_fields = |soldier_joined: bool, raptor_joined: bool| -> HashSet<SbrxFieldId> {
@@ -2850,6 +2893,8 @@ fn main() {
                                         &mut damage_texts,
 										is_paused,
 										sbrx_map_system.current_field_id,
+                                        &mut item_drops,
+                                        &mut inventory,
                                     );
                                     melee_rapid_fire_timer = MELEE_RAPID_FIRE_RATE;
                                 }
@@ -5528,6 +5573,13 @@ fn main() {
                             }
                         }
 
+                        for drop in &mut item_drops {
+                            if drop.field_id == sbrx_map_system.current_field_id {
+                                drop.update(dt);
+                            }
+                        }
+                        inventory.update(dt);
+
                         // --- Phase 2: Identify and process dead enemies ---
                         let mut dead_indices = Vec::new();
                         for (i, cpu) in cpu_entities.iter().enumerate() {
@@ -5550,6 +5602,14 @@ fn main() {
                                         cpu_entity.y,
                                         PARTICLE_COUNT_CPU,
                                     );
+
+                                    if let Some(drop) = ItemDrop::roll_random_drop(
+                                        cpu_entity.x,
+                                        cpu_entity.y,
+                                        sbrx_map_system.current_field_id,
+                                    ) {
+                                        item_drops.push(drop);
+                                    }
 
                                     if wave_manager.is_active() {
                                         wave_manager.notify_enemy_defeated();
@@ -7339,6 +7399,22 @@ fn main() {
                             }
                         }						
 
+                        for drop in &item_drops {
+                            if drop.field_id == sbrx_map_system.current_field_id {
+                                drop.draw(tc, g);
+                            }
+                        }
+
+                        let (wmx_hover, wmy_hover) = screen_to_world(&camera, mouse_x, mouse_y);
+                        for drop in &item_drops {
+                            if drop.field_id == sbrx_map_system.current_field_id
+                                && drop.is_hovered(wmx_hover, wmy_hover)
+                            {
+                                drop.draw_hover_label(tc, g, &mut glyphs);
+                                break;
+                            }
+                        }
+
                         for effect in &active_visual_effects {
                             let alpha = (effect.lifetime / effect.max_lifetime) as f32;
                             let img = Image::new_color([1.0, 1.0, 1.0, alpha]);
@@ -7420,22 +7496,22 @@ fn main() {
 								
 /*								
 (1.0, 3.0, [1.0, 1.0, 1.0, 0.9], 2.0),   // Main white line [KINETIC_RUSH SPEED LINES]
-  â”‚    â”‚     â”‚    â”‚    â”‚    â”‚     â”‚
-  â”‚    â”‚     â”‚    â”‚    â”‚    â”‚     â””â”€â”€ w (width): Line thickness in pixels (2.0 = thickest)
-  â”‚    â”‚     â”‚    â”‚    â”‚    â”‚
-  â”‚    â”‚     â”‚    â”‚    â”‚    â””â”€â”€ A (alpha): Opacity (0.9 = 90% visible)
-  â”‚    â”‚     â”‚    â”‚    â”‚
-  â”‚    â”‚     â”‚    â”‚    â””â”€â”€ B (blue): Blue color component (0.0-1.0)
-  â”‚    â”‚     â”‚    â”‚
-  â”‚    â”‚     â”‚    â””â”€â”€ G (green): Green color component (0.0-1.0)
-  â”‚    â”‚     â”‚
-  â”‚    â”‚     â””â”€â”€ R (red): Red color component (0.0-1.0)
-  â”‚    â”‚
-  â”‚    â””â”€â”€ ofr (offset range): Random offset in pixels (-3.0 to +3.0)
-  â”‚                            Smaller = lines stay closer together
-  â”‚                            Larger = lines spread out more (jittery effect)
-  â”‚
-  â””â”€â”€ lm (length multiplier): How far the line extends (1.0 = full distance)
+  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š
+  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ w (width): Line thickness in pixels (2.0 = thickest)
+  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š
+  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ A (alpha): Opacity (0.9 = 90% visible)
+  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š
+  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ B (blue): Blue color component (0.0-1.0)
+  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š
+  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ G (green): Green color component (0.0-1.0)
+  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š
+  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ R (red): Red color component (0.0-1.0)
+  Ã¢â€â€š    Ã¢â€â€š
+  Ã¢â€â€š    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ ofr (offset range): Random offset in pixels (-3.0 to +3.0)
+  Ã¢â€â€š                            Smaller = lines stay closer together
+  Ã¢â€â€š                            Larger = lines spread out more (jittery effect)
+  Ã¢â€â€š
+  Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ lm (length multiplier): How far the line extends (1.0 = full distance)
                               0.7 would make the line 70% of the full length								
 */                                
 
@@ -8510,6 +8586,8 @@ fn main() {
                                 .ok();
                         }
 
+                        inventory.draw(oc, g, &mut glyphs, screen_width);
+
                         // Draw the chatbox on top of everything including pause screen
                         chatbox.draw(oc, g, &mut glyphs);
 
@@ -8533,6 +8611,9 @@ fn main() {
                 }
 
                 if let Some(Button::Mouse(MouseButton::Left)) = e.press_args() {
+                    if inventory.handle_click(mouse_x, mouse_y, screen_width) {
+                        continue;
+                    }
                     if !block_system.is_stun_locked() && fighter.stun_timer <= 0.0 && !finisher_state.active {
                         if fighter.is_reloading {
                             // Disable LMB input during reload
@@ -8633,6 +8714,8 @@ fn main() {
                                         &mut damage_texts,
                                         is_paused,
                                         sbrx_map_system.current_field_id,
+                                        &mut item_drops,
+                                        &mut inventory,
                                     );
                                     melee_rapid_fire_timer = MELEE_RAPID_FIRE_RATE;
                                 }								
@@ -8691,6 +8774,8 @@ fn main() {
                                         &mut damage_texts,
 										is_paused,
 										sbrx_map_system.current_field_id,
+                                        &mut item_drops,
+                                        &mut inventory,
                                     );
                                     melee_rapid_fire_timer = MELEE_RAPID_FIRE_RATE;
                                 } else {
@@ -9018,7 +9103,7 @@ fn main() {
                             }
                         }						
                         Key::I => {
-                            fighter.show_gear = !fighter.show_gear;
+                            inventory.toggle();
                         }						
                         Key::D1 => {
                             if shift_held {
