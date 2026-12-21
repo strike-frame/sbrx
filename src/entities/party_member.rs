@@ -37,6 +37,8 @@ pub struct PartyMember {
     pub ranged_anim_timer: f64,
     pub ranged_target_x: f64,
     pub ranged_target_y: f64,
+    pub follow_delay_timer: f64,
+    pub was_following: bool,
     pub pending_sfx_name: Option<&'static str>,
     pub pending_sfx_remaining: u8,
     pub pending_sfx_timer: f64,
@@ -58,6 +60,8 @@ impl PartyMember {
             ranged_anim_timer: 0.0,
             ranged_target_x: 0.0,
             ranged_target_y: 0.0,
+            follow_delay_timer: 0.0,
+            was_following: false,
             pending_sfx_name: None,
             pending_sfx_remaining: 0,
             pending_sfx_timer: 0.0,
@@ -71,6 +75,8 @@ impl PartyMember {
         self.y = (leader_y + oy).clamp(MIN_Y, MAX_Y);
         self.active = true;
         self.movement_active = false;
+        self.follow_delay_timer = 0.0;
+        self.was_following = false;
     }
 
     /// Updates movement (follow leader or engage nearby enemy) and performs basic attacks.
@@ -210,16 +216,27 @@ impl PartyMember {
             let dist = (dx * dx + dy * dy).sqrt();
 
             if dist > FOLLOW_STOP_DIST {
-                self.facing_left = dx < 0.0;
-                let follow_speed = if dist > CATCHUP_DIST {
-                    stats.speed.run_speed.max(280.0)
+                if !self.was_following {
+                    self.was_following = true;
+                    self.follow_delay_timer = rand::rng().random_range(0.25..=1.00);
+                }
+                if self.follow_delay_timer > 0.0 {
+                    self.follow_delay_timer = (self.follow_delay_timer - dt).max(0.0);
                 } else {
-                    stats.speed.run_speed.max(180.0)
-                };
-                let step = (follow_speed * dt).min(dist);
-                self.x += (dx / dist) * step;
-                self.y += (dy / dist) * step;
-                self.movement_active = true;
+                    self.facing_left = dx < 0.0;
+                    let follow_speed = if dist > CATCHUP_DIST {
+                        stats.speed.run_speed.max(280.0)
+                    } else {
+                        stats.speed.run_speed.max(180.0)
+                    };
+                    let step = (follow_speed * dt).min(dist);
+                    self.x += (dx / dist) * step;
+                    self.y += (dy / dist) * step;
+                    self.movement_active = true;
+                }
+            } else {
+                self.was_following = false;
+                self.follow_delay_timer = 0.0;
             }
         }
 
