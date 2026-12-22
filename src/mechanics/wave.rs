@@ -85,7 +85,7 @@ impl WaveManager {
  
     /// Helper to pick a variant from a weighted table.
     pub fn pick_random_variant(table: &Vec<(crate::entities::cpu_entity::CpuVariant, u32)>) -> crate::entities::cpu_entity::CpuVariant {
-        use rand::Rng;
+        use rand::RngExt;
 	    // Return default if table is empty
  	    if table.is_empty() {
  	        return crate::entities::cpu_entity::CpuVariant::NightReaver;

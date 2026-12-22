@@ -1,6 +1,6 @@
 // utils/math.rs
 
-use rand::Rng;
+use rand::RngExt;
 
 /// Safely generates a random number in the given range.
 /// Logs a warning if min >= max and returns min in that case.

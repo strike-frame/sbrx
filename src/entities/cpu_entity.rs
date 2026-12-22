@@ -2,12 +2,14 @@
 
 use crate::combat::skills::*;
 use crate::config::{boundaries::*, CPU_ENABLED};
-use crate::rand::Rng;
+use crate::rand::RngExt;
 use crate::utils::math::safe_gen_range;
 use crate::utils::vec2d::Vec2d;
 use crate::AudioManager;
 use crate::game_state::EntityState;
 use piston_window::*;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 
 use crate::{BUNKER_HEIGHT, BUNKER_ORIGIN_X, BUNKER_ORIGIN_Y, BUNKER_WIDTH};
 

@@ -2,6 +2,8 @@
 
 use crate::utils::vec2d::Vec2d;
 use piston_window::*;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 
 pub struct PulseOrb {
     pub x: f64,

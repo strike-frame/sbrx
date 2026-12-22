@@ -1,6 +1,8 @@
 use crate::SbrxFieldId;
 use piston_window::*;
-use rand::Rng;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
+use rand::RngExt;
 use std::collections::BTreeMap;
 
 pub const ITEM_DROP_CHANCE: f64 = 0.10;

@@ -1,6 +1,8 @@
 // graphics/crater.rs
 
 use piston_window::*;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 
 /// Draws a crater with the specified properties
 pub fn draw_crater(x: f64, y: f64, radius: f64, color: [f32; 4], context: Context, g: &mut G2d) {

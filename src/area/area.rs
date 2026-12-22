@@ -1,6 +1,6 @@
 // src/area/area.rs
 
-use rand::Rng;
+use rand::RngExt;
 
 // Define the area's properties as constants for easy access and modification.
 // The area is a 1000x1000 box placed at a specific coordinate in the larger game world.

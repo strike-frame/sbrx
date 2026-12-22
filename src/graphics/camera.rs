@@ -1,6 +1,6 @@
 // graphics/camera.rs
 
-use piston_window::*;
+use piston_window::graphics::{Context, Transformed};
 
 pub struct Camera {
     pub x: f64,

@@ -2,6 +2,8 @@
 
 use crate::entities::cpu_entity::CpuVariant;
 use piston_window::*;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 
 const RED_ORANGE: [f32; 4] = [1.0, 0.27, 0.0, 1.0];
 const GREY: [f32; 4] = [0.5, 0.5, 0.5, 1.0];

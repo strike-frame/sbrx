@@ -1,7 +1,9 @@
 // File: firmament_lib/src/flying_saucer.rs
 
-use piston_window::*;
-use rand::Rng;
+use piston_window::graphics::{ellipse, image, rectangle, Context, ImageSize, Transformed};
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
+use piston_window::G2dTexture;
+use rand::RngExt;
 
 pub struct FlyingSaucer {
     pub x: f64,
@@ -43,9 +45,9 @@ impl FlyingSaucer {
         self.direction_change_timer -= dt;
         if self.direction_change_timer <= 0.0 {
             let mut rng = rand::rng();
-            self.vel_x = rng.gen_range(-300.0..300.0);
-            self.vel_y = rng.gen_range(-200.0..200.0);
-            self.direction_change_timer = rng.gen_range(0.5..2.0);
+            self.vel_x = rng.random_range(-300.0..300.0);
+            self.vel_y = rng.random_range(-200.0..200.0);
+            self.direction_change_timer = rng.random_range(0.5..2.0);
         }
 
         self.x += self.vel_x * dt;

@@ -10,6 +10,8 @@ use crate::stats;
 use crate::utils::vec2d::Vec2d;
 use crate::CombatMode;
 use piston_window::*;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 
 use crate::HashMap;
 

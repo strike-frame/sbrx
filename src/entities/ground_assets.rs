@@ -1,7 +1,7 @@
 // file: src/entities/ground_assets.rs
 
 use crate::map_system::FieldId as SbrxFieldId;
-use rand::Rng;
+use rand::RngExt;
 use std::collections::HashSet;
 
 // Represents a single ground asset with its properties.

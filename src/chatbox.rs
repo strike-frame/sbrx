@@ -1,6 +1,8 @@
 //File: src/chatbox.rs
 
 use piston_window::*;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::{Filter, Texture, TextureSettings, WgpuGraphics as G2d};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
@@ -68,7 +70,7 @@ impl ChatBox {
         // Helper closure to load textures, panicking on failure as they are essential.
         let mut load_texture = |name: &str| {
             let path = assets_path.join(format!("{}.png", name));
-            Texture::from_path(texture_context, &path, Flip::None, &settings)
+            Texture::from_path(texture_context, &path, &settings)
                 .unwrap_or_else(|e| panic!("Failed to load chatbox texture at {:?}: {}", path, e))
         };
 
@@ -237,7 +239,7 @@ impl ChatBox {
 
         // Draw the main chatbox background.
         rectangle(
-            [0.1, 0.1, 0.1, 0.9], // Dark semi-transparent background
+            [0.015, 0.015, 0.015, 0.92], // Dark semi-transparent background
             [box_x, box_y, chat_width, chat_height],
             c.transform,
             g,

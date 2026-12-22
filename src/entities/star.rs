@@ -2,7 +2,9 @@
 
 use crate::config::PERFORMANCE_MODE;
 use piston_window::*;
-use rand::Rng;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
+use rand::RngExt;
 
 pub struct Star {
     pub x: f64,

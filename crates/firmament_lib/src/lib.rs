@@ -14,23 +14,25 @@ use rodio::mixer::Mixer;
 // --- Re-exports for the library's public API ---
 // Consumers of this library will likely need these types.
 pub use piston_window::{
-    PistonWindow, Key, Context, G2d, Glyphs, // Core types for interacting with the Game struct
-    WindowSettings, OpenGL, EventSettings, Events, Button, // For setting up the window and event loop
+    PistonWindow, Key, Glyphs, // Core types for interacting with the Game struct
+    WindowSettings, EventSettings, Events, Button, // For setting up the window and event loop
     Input, Motion, // For event handling details
     RenderArgs, UpdateArgs, // For the event loop
-    Transformed, // Often used with rendering
-    // Common drawing functions, if the user wants to draw on top of the game
-    clear, ellipse, rectangle, polygon, image as piston_image, text as piston_text
 };
+pub use piston_window::graphics::{
+    Context, Transformed,
+    clear, ellipse, rectangle, polygon, image as piston_image, text as piston_text,
+};
+pub use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 // Note: `map_system` types are re-exported after its definition.
 
 // --- Original `use` statements for the library's internal implementation ---
 // These bring types into scope for the code within this library.
 use piston_window::*; // Kept for broader compatibility with original code structure
-use rand::Rng; // The Rng trait
-use rand::SeedableRng;
-use rodio::{OutputStream, Sink, source::Buffered, Decoder, Source};
-use std::sync::Arc;
+use piston_window::graphics::{CharacterCache, ImageSize};
+use piston_window::wgpu_graphics::{Filter, Texture, TextureSettings};
+use rand::{RngExt, SeedableRng};
+use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player as RodioPlayer, Source, source::Buffered};
 use std::path::PathBuf;
 use std::collections::{HashMap, VecDeque};
 
@@ -350,21 +352,24 @@ impl Assets {
 		
 		let mut ground_textures_air = Vec::new();
 		let ground_air_path = assets_path.join("images").join("ground_texture_air.png");
-		let flips = [Flip::None, Flip::Horizontal, Flip::Vertical, Flip::Both];
-	
-		for flip in &flips {
-           match Texture::from_path(
-               texture_context,
-               &ground_air_path,
-               *flip,
-               &TextureSettings::new(),
-           ) {
-               Ok(texture) => ground_textures_air.push(texture),
-               Err(e) => {
-                   debug_print(&format!("Warning: Failed to load ground_texture_air with flip {:?}: {}", flip, e));
-               }
-           }
-       }
+		if let Ok(base_img) = image::open(&ground_air_path) {
+			let variants = [
+				base_img.to_rgba8(),
+				base_img.fliph().to_rgba8(),
+				base_img.flipv().to_rgba8(),
+				base_img.fliph().flipv().to_rgba8(),
+			];
+			for img_buf in &variants {
+				match Texture::from_image(texture_context, img_buf, &TextureSettings::new()) {
+					Ok(texture) => ground_textures_air.push(texture),
+					Err(e) => {
+						debug_print(&format!("Warning: Failed to create ground_texture_air variant: {}", e));
+					}
+				}
+			}
+		} else {
+			debug_print(&format!("Warning: Failed to open {:?}", ground_air_path));
+		}
        if ground_textures_air.is_empty() {
            debug_print("Critical: No ground_texture_air textures were loaded. Tiling will fail.");
        }
@@ -436,9 +441,9 @@ impl Assets {
         tex
     }
 
-	fn play_sound(&self, mixer: &Arc<Mixer>, name: &str) {
+	fn play_sound(&self, mixer: &Mixer, name: &str) {
 		if let Some(sound) = self.sounds.get(name) {
-			let sink = Sink::connect_new(mixer);
+			let sink = RodioPlayer::connect_new(mixer);
 			sink.set_volume(1.0);  // Ensure volume is max
 			debug_print(&format!("Playing sound: {}", name));
 			sink.append(sound.clone());
@@ -470,9 +475,9 @@ pub struct Game {
     game_over: bool,
     waiting_to_start: bool,
     assets: Assets,
-    _stream: OutputStream,
-    mixer: Arc<Mixer>,
-    thrust_sink: Sink, // rodio::Sink
+    _stream: MixerDeviceSink,
+    mixer: Mixer,
+    thrust_sink: RodioPlayer,
     ufo_spawn_timer: f64,
     frame_count: u64,
     pub is_paused: bool,
@@ -524,12 +529,12 @@ impl Game {
         debug_print("Initializing game library...");
         let assets = Assets::load(window)?;
 //
-		let stream = rodio::OutputStreamBuilder::open_default_stream()
+		let stream = DeviceSinkBuilder::open_default_sink()
 			.map_err(|e| format!("Failed to open audio stream: {}", e))?;
 
 		let mixer = stream.mixer().clone();
 
-		let thrust_sink = Sink::connect_new(&mixer);
+		let thrust_sink = RodioPlayer::connect_new(&mixer);
 
 		if let Some(thrust_sound) = assets.sounds.get("thrust") {
 			thrust_sink.append(thrust_sound.clone().repeat_infinite());
@@ -635,7 +640,7 @@ impl Game {
        let mut field_rng = rand::rngs::StdRng::seed_from_u64(seed);
 
        // Same grayscale setup as FLATLINE ground
-       let gray_val = field_rng.gen_range(0.25..=0.75);
+       let gray_val = field_rng.random_range(0.25..=0.75);
        let color = [gray_val, gray_val, gray_val, 1.0];
 
        self.field_colors.insert(field_id, color);
@@ -680,7 +685,7 @@ impl Game {
 	   let mut attempts = 0;
 	   let mut chosen_index;
 	   loop {
-		   chosen_index = field_rng.gen_range(0..available_textures);
+		   chosen_index = field_rng.random_range(0..available_textures);
 		   if !used_indices.contains(&chosen_index) || attempts > 10 {
 			   break;
 		   }
@@ -718,7 +723,7 @@ impl Game {
         self.reset_player_position();
         self.game_over = false;
         self.waiting_to_start = false;
-        self.ufo_spawn_timer = self.rng.gen_range(UFO_SPAWN_INTERVAL_MIN..UFO_SPAWN_INTERVAL_MAX);
+        self.ufo_spawn_timer = self.rng.random_range(UFO_SPAWN_INTERVAL_MIN..UFO_SPAWN_INTERVAL_MAX);
         self.map_system.current_field_id = map_system::FieldId3D(-2,5,0);
     }
 
@@ -730,23 +735,23 @@ impl Game {
         self.particles.clear();
 		self.speed_lines.clear();
         self.add_asteroids(INITIAL_ASTEROIDS);
-        self.ufo_spawn_timer = self.rng.gen_range(UFO_SPAWN_INTERVAL_MIN..UFO_SPAWN_INTERVAL_MAX);
+        self.ufo_spawn_timer = self.rng.random_range(UFO_SPAWN_INTERVAL_MIN..UFO_SPAWN_INTERVAL_MAX);
         debug_print("Field objects reset for new field.");
     }
 
     fn spawn_particles(&mut self, pos: [f64; 2], count: usize, base_color: [f32; 4], speed_range: (f64, f64), lifetime_range: (f64, f64), base_size: f64) {
         for _ in 0..count {
-            let angle = self.rng.gen_range(0.0..std::f64::consts::TAU);
-            let speed = self.rng.gen_range(speed_range.0..speed_range.1);
-            let lifetime = self.rng.gen_range(lifetime_range.0..lifetime_range.1);
-            let color_variance = self.rng.gen_range(-0.2..0.2);
+            let angle = self.rng.random_range(0.0..std::f64::consts::TAU);
+            let speed = self.rng.random_range(speed_range.0..speed_range.1);
+            let lifetime = self.rng.random_range(lifetime_range.0..lifetime_range.1);
+            let color_variance = self.rng.random_range(-0.2..0.2);
             let particle_color = [
                 (base_color[0] + color_variance).clamp(0.0, 1.0),
                 (base_color[1] + color_variance).clamp(0.0, 1.0),
                 (base_color[2] + color_variance).clamp(0.0, 1.0),
-                base_color[3] * self.rng.gen_range(0.7..1.0),
+                base_color[3] * self.rng.random_range(0.7..1.0),
             ];
-            let size_variance = self.rng.gen_range(0.5..1.5);
+            let size_variance = self.rng.random_range(0.5..1.5);
 
             self.particles.push(Particle {
                 pos,
@@ -791,8 +796,8 @@ impl Game {
         for _ in 0..count {
             self.stars.push(Star {
                 pos: [
-                    self.rng.gen_range(0.0..self.window_size[0]),
-                    self.rng.gen_range(0.0..self.window_size[1]),
+                    self.rng.random_range(0.0..self.window_size[0]),
+                    self.rng.random_range(0.0..self.window_size[1]),
                 ],
                 speed: 0.0, // Not used.
                 size: 1.0,  // "pixel" size.
@@ -811,12 +816,12 @@ impl Game {
     fn spawn_asteroid(&mut self, size: AsteroidSize, position: Option<[f64; 2]>) {
         let pos = position.unwrap_or_else(|| {
             loop {
-                let edge = self.rng.gen_range(0..4);
+                let edge = self.rng.random_range(0..4);
                 let (x, y) = match edge {
-                    0 => (self.rng.gen_range(0.0..self.window_size[0]), -size.radius()),
-                    1 => (self.rng.gen_range(0.0..self.window_size[0]), self.window_size[1] + size.radius()),
-                    2 => (-size.radius(), self.rng.gen_range(0.0..self.window_size[1])),
-                    _ => (self.window_size[0] + size.radius(), self.rng.gen_range(0.0..self.window_size[1])),
+                    0 => (self.rng.random_range(0.0..self.window_size[0]), -size.radius()),
+                    1 => (self.rng.random_range(0.0..self.window_size[0]), self.window_size[1] + size.radius()),
+                    2 => (-size.radius(), self.rng.random_range(0.0..self.window_size[1])),
+                    _ => (self.window_size[0] + size.radius(), self.rng.random_range(0.0..self.window_size[1])),
                 };
                 let player_safe_radius: f64 = 150.0;
                  if distance_sq([x,y], self.player.obj.pos) > player_safe_radius.powi(2) {
@@ -825,18 +830,18 @@ impl Game {
             }
         });
 
-        let angle = self.rng.gen_range(0.0..std::f64::consts::TAU);
+        let angle = self.rng.random_range(0.0..std::f64::consts::TAU);
         let speed_multiplier = match size {
             AsteroidSize::Large => 1.0,
             AsteroidSize::Medium => 1.2,
             AsteroidSize::Small => 1.4,
         };
-        let speed = ASTEROID_BASE_SPEED * speed_multiplier * (1.0 + self.rng.gen_range(-0.2..0.2));
+        let speed = ASTEROID_BASE_SPEED * speed_multiplier * (1.0 + self.rng.random_range(-0.2..0.2));
         let vel = [angle.cos() * speed, angle.sin() * speed];
-        let spin = self.rng.gen_range(-ASTEROID_MAX_SPIN..ASTEROID_MAX_SPIN);
+        let spin = self.rng.random_range(-ASTEROID_MAX_SPIN..ASTEROID_MAX_SPIN);
 
         self.asteroids.push(Asteroid {
-            obj: GameObject { pos, vel, rot: self.rng.gen_range(0.0..std::f64::consts::TAU), radius: size.radius(), active: true },
+            obj: GameObject { pos, vel, rot: self.rng.random_range(0.0..std::f64::consts::TAU), radius: size.radius(), active: true },
             size, spin,
         });
     }
@@ -869,7 +874,7 @@ impl Game {
             self.add_asteroids(INITIAL_ASTEROIDS + wave_bonus);
             self.reset_player_position();
             self.player.invincible_timer = SHIP_INVINCIBILITY_DURATION + 1.0;
-            self.ufo_spawn_timer = self.rng.gen_range(UFO_SPAWN_INTERVAL_MIN..UFO_SPAWN_INTERVAL_MAX);
+            self.ufo_spawn_timer = self.rng.random_range(UFO_SPAWN_INTERVAL_MIN..UFO_SPAWN_INTERVAL_MAX);
         }
     }
 
@@ -900,8 +905,8 @@ impl Game {
     fn spawn_ufo(&mut self) {
         if !self.ufos.is_empty() { return; }
 
-        let side = self.rng.gen_range(0..2);
-        let y_pos = self.rng.gen_range(UFO_RADIUS * 2.0 .. self.window_size[1] - UFO_RADIUS * 2.0);
+        let side = self.rng.random_range(0..2);
+        let y_pos = self.rng.random_range(UFO_RADIUS * 2.0 .. self.window_size[1] - UFO_RADIUS * 2.0);
         let (x_pos, x_vel_dir) = if side == 0 {
             (-UFO_RADIUS, 1.0)
         } else {
@@ -916,9 +921,9 @@ impl Game {
                 radius: UFO_RADIUS,
                 active: true,
             },
-            shoot_timer: self.rng.gen_range(0.5..UFO_SHOOT_COOLDOWN),
+            shoot_timer: self.rng.random_range(0.5..UFO_SHOOT_COOLDOWN),
             _target_player_pos: None,
-            change_dir_timer: self.rng.gen_range(3.0..6.0),
+            change_dir_timer: self.rng.random_range(3.0..6.0),
         });
         self.assets.play_sound(&self.mixer, "ufo_spawn");
         debug_print("UFO spawned");
@@ -1109,13 +1114,13 @@ impl Game {
 
             ufo.change_dir_timer -= dt;
             if ufo.change_dir_timer <= 0.0 {
-                let new_y_vel = match self.rng.gen_range(0..3) {
+                let new_y_vel = match self.rng.random_range(0..3) {
                     0 => UFO_SPEED * 0.5,
                     1 => -UFO_SPEED * 0.5,
                     _ => 0.0,
                 };
                 ufo.obj.vel[1] = new_y_vel;
-                ufo.change_dir_timer = self.rng.gen_range(2.0..5.0);
+                ufo.change_dir_timer = self.rng.random_range(2.0..5.0);
             }
 
             if (ufo.obj.pos[1] < ufo.obj.radius && ufo.obj.vel[1] < 0.0) ||
@@ -1433,7 +1438,7 @@ impl Game {
             let color_alpha = particle.color[3] * alpha_f64 as f32;
             let color = [particle.color[0], particle.color[1], particle.color[2], color_alpha];
             let size = particle.size * alpha_f64.max(0.2);
-            piston_window::ellipse( // Using qualified path for clarity, or rely on `use piston_window::*`
+            piston_window::graphics::ellipse( // Using qualified path for clarity, or rely on `use piston_window::*`
                 color,
                 [particle.pos[0] - size / 2.0, particle.pos[1] - size / 2.0, size, size],
                 c.transform,
@@ -1446,7 +1451,7 @@ impl Game {
             let mut color = line.color;
             color[3] *= alpha;
             
-            piston_window::line(
+            piston_window::graphics::line(
                 color,
                 line.width,
                 [line.start_pos[0], line.start_pos[1], line.end_pos[0], line.end_pos[1]],
@@ -1458,7 +1463,7 @@ impl Game {
 /*
     fn render_stars(&self, c: Context, g: &mut G2d) {
         for star in &self.stars {
-            piston_window::ellipse(
+            piston_window::graphics::ellipse(
                 star.color,
                 [star.pos[0] - star.size / 2.0, star.pos[1] - star.size / 2.0, star.size, star.size],
                 c.transform,
@@ -1566,7 +1571,7 @@ impl Game {
             self.ufo_spawn_timer -= dt;
             if self.ufo_spawn_timer <= 0.0 {
                 self.spawn_ufo();
-                self.ufo_spawn_timer = self.rng.gen_range(UFO_SPAWN_INTERVAL_MIN..UFO_SPAWN_INTERVAL_MAX);
+                self.ufo_spawn_timer = self.rng.random_range(UFO_SPAWN_INTERVAL_MIN..UFO_SPAWN_INTERVAL_MAX);
             }
         }
 
@@ -1598,10 +1603,10 @@ impl Game {
                     WINDOW_WIDTH / bg_texture.get_width() as f64,
                     WINDOW_HEIGHT / bg_texture.get_height() as f64,
                 );
-                piston_window::image(bg_texture, transform, g);
+                piston_window::graphics::image(bg_texture, transform, g);
             } else {
                 // If the texture fails to load, fall back to the default clear color.
-                piston_window::clear([0.0, 0.0, 0.05, 1.0], g);
+                piston_window::graphics::clear([0.0, 0.0, 0.05, 1.0], g);
             }
 		} else if self.map_system.current_field_id == map_system::FieldId3D(0, 0, 0) {
             let tex_name = if self.grand_commander_spoken_to { "racetrack0_air2" } else { "racetrack0_air" };
@@ -1610,9 +1615,9 @@ impl Game {
                    WINDOW_WIDTH / bg_texture.get_width() as f64,
                    WINDOW_HEIGHT / bg_texture.get_height() as f64,
                );
-               piston_window::image(bg_texture, transform, g);
+               piston_window::graphics::image(bg_texture, transform, g);
            } else {
-				piston_window::clear(field_color, g);
+				piston_window::graphics::clear(field_color, g);
            }
         } else if self.map_system.current_field_id == map_system::FieldId3D(-25, 25, 0) {
             let tex_name = if self.grand_commander_spoken_to { "fort_silo_air2" } else { "fort_silo_air" };
@@ -1621,13 +1626,13 @@ impl Game {
                    WINDOW_WIDTH / bg_texture.get_width() as f64,
                    WINDOW_HEIGHT / bg_texture.get_height() as f64,
                 );
-                piston_window::image(bg_texture, transform, g);
+                piston_window::graphics::image(bg_texture, transform, g);
             } else {
-				piston_window::clear(field_color, g);
+				piston_window::graphics::clear(field_color, g);
             }		   
         } else {
             // For all other fields, clear with a solid color then tile a transparent texture on top.
-			piston_window::clear(field_color, g);
+			piston_window::graphics::clear(field_color, g);
 
             if !self.assets.ground_textures_air.is_empty() {
  				let ground_texture = &self.assets.ground_textures_air[ground_tex_idx];
@@ -1641,7 +1646,7 @@ impl Game {
                         let mut x = 0.0;
                         while x < WINDOW_WIDTH {
                             // The transform here is just a translation in screen space.
-                            piston_window::image(ground_texture, c.transform.trans(x, y), g);
+                            piston_window::graphics::image(ground_texture, c.transform.trans(x, y), g);
                             x += tex_width;
                         }
                         y += tex_height;
@@ -1665,13 +1670,13 @@ impl Game {
                     let scale_factor_x = (radius * 2.0) / tex_w;
                     let scale_factor_y = (radius * 2.0) / tex_h;
                     let final_transform = base_transform.scale(scale_factor_x, scale_factor_y);
-                    piston_window::image(asteroid_texture, final_transform, g); // piston_window::image
+                    piston_window::graphics::image(asteroid_texture, final_transform, g); // piston_window::image
                 }
             }
         } else {
             let asteroid_color = [0.5, 0.3, 0.1, 1.0];
             for asteroid in &self.asteroids {
-                piston_window::ellipse(asteroid_color, [asteroid.obj.pos[0] - asteroid.obj.radius, asteroid.obj.pos[1] - asteroid.obj.radius, asteroid.obj.radius * 2.0, asteroid.obj.radius * 2.0,], c.transform, g);
+                piston_window::graphics::ellipse(asteroid_color, [asteroid.obj.pos[0] - asteroid.obj.radius, asteroid.obj.pos[1] - asteroid.obj.radius, asteroid.obj.radius * 2.0, asteroid.obj.radius * 2.0,], c.transform, g);
             }
         }
 
@@ -1689,14 +1694,14 @@ impl Game {
                     let scale_factor_x = (radius * 2.0) / tex_w;
                     let scale_factor_y = (radius * 2.0) / tex_h;
                     let final_transform = base_transform.scale(scale_factor_x, scale_factor_y);
-                    piston_window::image(ufo_texture, final_transform, g);
+                    piston_window::graphics::image(ufo_texture, final_transform, g);
                 }
             }
         } else {
             let ufo_color = [0.2, 0.8, 0.2, 1.0];
             for ufo in &self.ufos {
-                 piston_window::ellipse(ufo_color, [ufo.obj.pos[0] - ufo.obj.radius, ufo.obj.pos[1] - ufo.obj.radius, ufo.obj.radius * 2.0, ufo.obj.radius * 2.0], c.transform, g);
-                 piston_window::rectangle([0.3,0.9,0.3,1.0], [ufo.obj.pos[0] - ufo.obj.radius * 1.2, ufo.obj.pos[1] - ufo.obj.radius * 0.2, ufo.obj.radius * 2.4, ufo.obj.radius * 0.4], c.transform, g);
+                 piston_window::graphics::ellipse(ufo_color, [ufo.obj.pos[0] - ufo.obj.radius, ufo.obj.pos[1] - ufo.obj.radius, ufo.obj.radius * 2.0, ufo.obj.radius * 2.0], c.transform, g);
+                 piston_window::graphics::rectangle([0.3,0.9,0.3,1.0], [ufo.obj.pos[0] - ufo.obj.radius * 1.2, ufo.obj.pos[1] - ufo.obj.radius * 0.2, ufo.obj.radius * 2.4, ufo.obj.radius * 0.4], c.transform, g);
             }
         }
 	   
@@ -1711,19 +1716,19 @@ impl Game {
                         .rot_rad(bullet.obj.rot)
                         .trans(-tex_w / 2.0, -tex_h / 2.0);
 
-                    piston_window::image(bullet_texture, transform, g);
+                    piston_window::graphics::image(bullet_texture, transform, g);
                 }
             }
         } else {
             let bullet_color = [1.0, 1.0, 0.5, 1.0];
             for bullet in &self.bullets {
-                piston_window::ellipse(bullet_color, [bullet.obj.pos[0] - bullet.obj.radius, bullet.obj.pos[1] - bullet.obj.radius, bullet.obj.radius * 2.0, bullet.obj.radius * 2.0], c.transform, g);
+                piston_window::graphics::ellipse(bullet_color, [bullet.obj.pos[0] - bullet.obj.radius, bullet.obj.pos[1] - bullet.obj.radius, bullet.obj.radius * 2.0, bullet.obj.radius * 2.0], c.transform, g);
             }
         }
 
         let enemy_bullet_color = [1.0, 0.3, 0.3, 1.0];
         for bullet in &self.enemy_bullets {
-            piston_window::ellipse(enemy_bullet_color, [bullet.obj.pos[0] - bullet.obj.radius, bullet.obj.pos[1] - bullet.obj.radius, bullet.obj.radius * 2.0, bullet.obj.radius * 2.0], c.transform, g);
+            piston_window::graphics::ellipse(enemy_bullet_color, [bullet.obj.pos[0] - bullet.obj.radius, bullet.obj.pos[1] - bullet.obj.radius, bullet.obj.radius * 2.0, bullet.obj.radius * 2.0], c.transform, g);
         }
 		
         // Draw flying saucer and projectiles
@@ -1755,28 +1760,28 @@ impl Game {
                     let scale_factor_x = desired_size / tex_w;
                     let scale_factor_y = desired_size / tex_h;
                     let final_ship_transform = base_transform.scale(scale_factor_x, scale_factor_y);
-                    piston_window::image(ship_texture, final_ship_transform, g);
+                    piston_window::graphics::image(ship_texture, final_ship_transform, g);
                 } else {
                     debug_print("Ship texture has zero dimensions, drawing fallback polygon.");
                     let local_radius = self.player.obj.radius;
                     let player_color = [0.7, 0.7, 1.0, 1.0];
                     let points = [[local_radius, 0.0], [-local_radius * 0.7, -local_radius * 0.8], [-local_radius * 0.7, local_radius * 0.8]];
-                    piston_window::polygon(player_color, &points, c.transform.trans(self.player.obj.pos[0], self.player.obj.pos[1]).rot_rad(self.player.obj.rot), g);
+                    piston_window::graphics::polygon(player_color, &points, c.transform.trans(self.player.obj.pos[0], self.player.obj.pos[1]).rot_rad(self.player.obj.rot), g);
                 }
             } else {
                 let radius = self.player.obj.radius;
                 let player_color = [0.7, 0.7, 1.0, 1.0];
                 let points = [[radius, 0.0], [-radius * 0.7, -radius * 0.8], [-radius * 0.7, radius * 0.8]];
-                piston_window::polygon(player_color, &points, c.transform.trans(self.player.obj.pos[0], self.player.obj.pos[1]).rot_rad(self.player.obj.rot), g);
+                piston_window::graphics::polygon(player_color, &points, c.transform.trans(self.player.obj.pos[0], self.player.obj.pos[1]).rot_rad(self.player.obj.rot), g);
             }
 
             if self.player.is_thrusting {
-                let flame_color = [1.0, self.rng.gen_range(0.3..0.7), 0.0, 0.9];
+                let flame_color = [1.0, self.rng.random_range(0.3..0.7), 0.0, 0.9];
                 let radius = self.player.obj.radius;
-                let flame_length = radius * self.rng.gen_range(1.2..1.8);
+                let flame_length = radius * self.rng.random_range(1.2..1.8);
                 let flame_width = radius * 0.7;
                 let flame_points = [ [-radius * 0.7, -flame_width * 0.5], [-radius * 0.7 - flame_length, 0.0], [-radius * 0.7, flame_width * 0.5]];
-                piston_window::polygon(flame_color, &flame_points, c.transform.trans(self.player.obj.pos[0], self.player.obj.pos[1]).rot_rad(self.player.obj.rot), g);
+                piston_window::graphics::polygon(flame_color, &flame_points, c.transform.trans(self.player.obj.pos[0], self.player.obj.pos[1]).rot_rad(self.player.obj.rot), g);
             }
         }
 
@@ -1809,13 +1814,13 @@ impl Game {
         let bg_rect_height = field_font_size as f64 + 2.0 * padding;
         let black_color = [0.0, 0.0, 0.0, 1.0]; // Black background
 
-        piston_window::rectangle(
+        piston_window::graphics::rectangle(
             black_color,
             [bg_rect_x, bg_rect_y, bg_rect_width, bg_rect_height],
             c.transform, // Using the same transform as the text
             g,
         );
-        piston_window::text::Text::new_color(white, field_font_size).draw(
+        piston_window::graphics::text::Text::new_color(white, field_font_size).draw(
             &field_display_text, glyphs, &c.draw_state,
             c.transform.trans(field_text_x_pos, field_text_y_baseline), g
         ).ok();
@@ -1828,13 +1833,13 @@ impl Game {
         let score_bg_width = score_text_width + 2.0 * padding;
         let score_bg_height = score_font_size as f64 + 2.0 * padding;
  
-        piston_window::rectangle(
+        piston_window::graphics::rectangle(
             bg_color,
             [score_bg_x, score_bg_y, score_bg_width, score_bg_height],
             c.transform,
             g,
         );		
-        piston_window::text::Text::new_color(green, score_font_size).draw(
+        piston_window::graphics::text::Text::new_color(green, score_font_size).draw(
             score_text, glyphs, &c.draw_state,
             c.transform.trans(10.0, score_text_y_baseline), g
         ).ok();
@@ -1848,20 +1853,20 @@ impl Game {
         let shields_bg_width = shields_text_width + 2.0 * padding;
         let shields_bg_height = score_font_size as f64 + 2.0 * padding;
  
-        piston_window::rectangle(
+        piston_window::graphics::rectangle(
             bg_color,
             [shields_bg_x, shields_bg_y, shields_bg_width, shields_bg_height],
             c.transform,
             g,
         );		
-        piston_window::text::Text::new_color(green, score_font_size).draw(
+        piston_window::graphics::text::Text::new_color(green, score_font_size).draw(
             shields_text, glyphs, &c.draw_state,
             c.transform.trans(self.window_size[0] - 750.0, score_text_y_baseline), g // WAS - 100.0
         ).ok();
 
         if self.game_over && !self.is_paused {
-            piston_window::text::Text::new_color(red, 40).draw("GAME OVER", glyphs, &c.draw_state, c.transform.trans(self.window_size[0] / 2.0 - 120.0, self.window_size[1] / 2.0 - 20.0), g).ok();
-            piston_window::text::Text::new_color(white, 20).draw("Press ENTER to Restart", glyphs, &c.draw_state, c.transform.trans(self.window_size[0] / 2.0 - 115.0, self.window_size[1] / 2.0 + 30.0), g).ok();
+            piston_window::graphics::text::Text::new_color(red, 40).draw("GAME OVER", glyphs, &c.draw_state, c.transform.trans(self.window_size[0] / 2.0 - 120.0, self.window_size[1] / 2.0 - 20.0), g).ok();
+            piston_window::graphics::text::Text::new_color(white, 20).draw("Press ENTER to Restart", glyphs, &c.draw_state, c.transform.trans(self.window_size[0] / 2.0 - 115.0, self.window_size[1] / 2.0 + 30.0), g).ok();
         }
 		
         if self.is_paused {
@@ -1869,7 +1874,7 @@ impl Game {
                 let base_x = 600.0;
                 let base_y = 1075.0;
                 let texture_height = inputs_texture.get_height() as f64;
-                piston_window::image(
+                piston_window::graphics::image(
                     inputs_texture,
                     c.transform.trans(base_x, base_y - texture_height),
                     g,
@@ -1901,14 +1906,14 @@ impl Game {
  
             let bg_color = [0.0, 0.0, 0.0, 0.5]; // Black with 50% opacity
  
-            piston_window::rectangle(
+            piston_window::graphics::rectangle(
                 bg_color,
                 [bg_x, bg_y, bg_width, bg_height],
                 c.transform,
                 g,
             );
  
-            piston_window::text::Text::new_color(orange, font_size)
+            piston_window::graphics::text::Text::new_color(orange, font_size)
                 .draw(
                     text,
                     glyphs,

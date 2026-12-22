@@ -5,7 +5,9 @@ use crate::entities::cpu_entity::CpuEntity;
 use crate::game_state::{EntityState, FighterType};
 use crate::graphics::fighter_textures::FighterTextures;
 use piston_window::*;
-use rand::Rng;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
+use rand::RngExt;
 
 const FOLLOW_SLOT_OFFSETS: [(f64, f64); 2] = [(-80.0, 35.0), (80.0, 35.0)];
 const AGGRO_RANGE: f64 = 550.0;

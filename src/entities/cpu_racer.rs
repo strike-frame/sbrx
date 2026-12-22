@@ -1,7 +1,7 @@
 // entities/cpu_racer.rs
 
 use crate::AudioManager;
-use crate::rand::Rng;
+use crate::rand::RngExt;
 use crate::combat::block::BlockSystem;
 use crate::combat::combo::ComboSystem;
 use crate::combat::stats::{Stats, CPU_RACER_LVL1_STATS};
@@ -11,7 +11,9 @@ use crate::graphics::fighter_textures::FighterTextures;
 use crate::entities::cpu_entity::BleedEffect;
 use crate::game_state::EntityState;
 use piston_window::*;
-use rodio::Sink;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
+use rodio::Player as Sink;
 
 pub struct CpuRacer {
     pub x: f64,
@@ -574,7 +576,7 @@ impl CpuRacer {
         let bar_y_offset = tex_h / 2.0 + 15.0;
         let hp_bar_world_y = self.y - bar_y_offset;
 
-        piston_window::rectangle(
+        piston_window::graphics::rectangle(
             [0.5, 0.5, 0.5, 1.0],
             [self.x - hp_bar_width / 2.0, hp_bar_world_y, hp_bar_width, hp_bar_height],
             c.transform,
@@ -587,7 +589,7 @@ impl CpuRacer {
 			EntityState::Neutral => [1.0, 1.0, 0.0, 1.0], // Yellow
 			EntityState::Friendly => [0.0, 1.0, 0.0, 1.0], // Green
 		};		
-        piston_window::rectangle(
+        piston_window::graphics::rectangle(
             hp_color,
             [self.x - hp_bar_width / 2.0, hp_bar_world_y, current_hp_width, hp_bar_height],
             c.transform,

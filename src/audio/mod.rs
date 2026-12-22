@@ -1,6 +1,6 @@
 // audio/mod.rs 
 
-use rodio::{source::Source, Decoder, OutputStream, Sink};
+use rodio::{source::Source, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
 use rodio::mixer::Mixer;
 use std::collections::HashMap;
 use std::fs::File;
@@ -10,7 +10,7 @@ use std::time::Instant;
 
 
 pub struct AudioManager {
-    _stream: OutputStream,
+    _stream: MixerDeviceSink,
     mixer: Arc<Mixer>,
     sound_effects: Arc<Mutex<HashMap<String, PathBuf>>>,
 }
@@ -21,7 +21,7 @@ impl AudioManager {
     pub fn new() -> Result<Self, String> {
         //println!("[AudioManager] Initializing audio system...");
         
-        let stream = rodio::OutputStreamBuilder::open_default_stream()
+        let stream = DeviceSinkBuilder::open_default_sink()
             .map_err(|e| format!("Failed to open audio stream: {}", e))?;
 
         let mixer = stream.mixer().clone();
@@ -100,7 +100,7 @@ impl AudioManager {
         let source = Decoder::try_from(file)
             .map_err(|e| format!("Failed to decode sound effect file: {}", e))?;
 
-        let sink = Sink::connect_new(&self.mixer);
+        let sink = Player::connect_new(&self.mixer);
         sink.set_volume(1.0);
         sink.append(source);
         sink.detach();
@@ -185,7 +185,7 @@ impl AudioManager {
     }
 
     /// Play a sound effect in a loop by name and return the Sink for control.
-	pub fn play_sfx_loop(&self, name: &str) -> Result<Sink, String> {
+	pub fn play_sfx_loop(&self, name: &str) -> Result<Player, String> {
 		//println!("[AudioManager] play_sfx_loop called for: {}", name);
 		
 		// Clone path and release lock before I/O
@@ -210,7 +210,7 @@ impl AudioManager {
 
 		let looped_source = source.repeat_infinite();
 
-		let sink = Sink::connect_new(&self.mixer);
+		let sink = Player::connect_new(&self.mixer);
 		sink.set_volume(1.0);
 		sink.append(looped_source);
 		
@@ -226,7 +226,7 @@ impl AudioManager {
 	}
 	
     /// Play a sound effect once by name and return the Sink for control.
-    pub fn play_sfx_with_sink(&self, name: &str) -> Result<Sink, String> {
+    pub fn play_sfx_with_sink(&self, name: &str) -> Result<Player, String> {
         let path = {
             let effects_guard = self.sound_effects.lock().unwrap_or_else(|e| e.into_inner());
             effects_guard
@@ -241,7 +241,7 @@ impl AudioManager {
         let source = Decoder::try_from(file)
             .map_err(|e| format!("Failed to decode audio file {}: {}", name, e))?;
  
-        let sink = Sink::connect_new(&self.mixer);
+        let sink = Player::connect_new(&self.mixer);
         sink.set_volume(1.0);
         sink.append(source);
  

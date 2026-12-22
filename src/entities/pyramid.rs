@@ -2,6 +2,8 @@
 /*
 use crate::utils::math::safe_gen_range;
 use piston_window::*;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 
 /// Represents a pyramid obstacle in the game world
 pub struct Pyramid {

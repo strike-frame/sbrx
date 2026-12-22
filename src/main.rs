@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2025 IJB <strike_radius@protonmail.com>
+﻿// Copyright (C) 2025 IJB <strikeframe1@gmail.com>
 //
 // This file is part of sbrx.
 //
@@ -49,8 +49,8 @@ extern crate piston_window;
 extern crate rand;
 extern crate rodio;
 
-use piston_window::Context;
-use piston_window::G2d;
+use piston_window::graphics::Context;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 use piston_window::Glyphs;
 
 use crate::game_state::EntityState;
@@ -67,7 +67,7 @@ use crate::combat::block::BlockSystem;
 use crate::combat::combo::ComboSystem;
 use crate::combat::field_traits::{FieldTraitManager, StatAttribute, TraitTarget};
 use crate::combat::stats;
-use piston_window::Image;
+use piston_window::graphics::Image;
 // NEW: Import stats constants for group UI
 use crate::combat::stats::{RAPTOR_LVL1_STATS, RACER_LVL1_STATS, SOLDIER_LVL1_STATS};
 use crate::piston_window::MouseScrollEvent;
@@ -118,15 +118,16 @@ use config::{
     FOG_OF_WAR_ENABLED,
 };
 use config::{CPU_ENABLED, PERFORMANCE_MODE};
-use piston_window::{
-    clear, ellipse, image, line, polygon, rectangle, text, AdvancedWindow, 
-	Button, CharacterCache, Flip, G2dTexture, G2dTextureContext,
-    ImageSize, Key, MouseButton, PistonWindow, PressEvent,
-    ReleaseEvent, RenderEvent, Texture, TextureSettings, Transformed,
-    UpdateEvent, Window, WindowSettings,
+use piston_window::graphics::{
+    clear, ellipse, image, line, polygon, rectangle, text, CharacterCache, ImageSize, Transformed,
 };
-use rand::Rng;
-use rodio::Sink;
+use piston_window::wgpu_graphics::{Texture, TextureContext as G2dTextureContext, TextureSettings};
+use piston_window::{
+    AdvancedWindow, Button, G2dTexture, Key, MouseButton, PistonWindow, PressEvent,
+    ReleaseEvent, RenderEvent, UpdateEvent, Window, WindowSettings,
+};
+use rand::RngExt;
+use rodio::Player as Sink;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
@@ -503,7 +504,7 @@ fn handle_melee_strike<'a>(
                     }					
 
                     let text_color = if fighter.invincible_timer > 1.0 {
-                        [0.7, 1.0, 0.0, 1.0] // yellow-green Ã¢â‚¬â€ ATOMIC-STATE active
+                        [0.7, 1.0, 0.0, 1.0] // yellow-green ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â ATOMIC-STATE active
                     } else if was_point_hit && result.is_combo_finisher {
                         [0.0, 1.0, 0.0, 1.0]
                     } else if was_point_hit {
@@ -747,7 +748,7 @@ fn load_texture_or_exit(
     settings: &TextureSettings,
     name: &str,
 ) -> G2dTexture {
-    Texture::from_path(texture_context, path, Flip::None, settings)
+    Texture::from_path(texture_context, path, settings)
         .unwrap_or_else(|e| {
             eprintln!("Fatal: Failed to load {} texture at {:?}: {}", name, path, e);
             std::process::exit(1);
@@ -762,7 +763,7 @@ fn load_cpu_textures(
     let mut textures = Vec::new();
     let settings = TextureSettings::new();
     let base_path = assets_path.join(format!("entity/{}/{}.png", variant_folder, variant_folder));
-	let base_texture = match Texture::from_path(texture_context, &base_path, Flip::None, &settings) {
+	let base_texture = match Texture::from_path(texture_context, &base_path, &settings) {
 		Ok(tex) => tex,
 		Err(e) => {
 			eprintln!(
@@ -779,7 +780,7 @@ fn load_cpu_textures(
             variant_folder, variant_folder, i
         ));
         if strike_path.exists() {
-			match Texture::from_path(texture_context, &strike_path, Flip::None, &settings) {
+			match Texture::from_path(texture_context, &strike_path, &settings) {
 				Ok(tex) => textures.push(tex),
 				Err(e) => {
 					eprintln!(
@@ -925,7 +926,7 @@ fn main() {
         new_cpu
     }
 
-    println!("Initializing sbrx0.2.31 game with line_y = {}", line_y);
+    println!("Initializing sbrx0.2.32 game with line_y = {}", line_y);
 
  	let exe_path = match env::current_exe() {
  	    Ok(path) => path,
@@ -967,9 +968,14 @@ fn main() {
  	            eprintln!("Fatal: Failed to build PistonWindow: {}", e);
  	            std::process::exit(1);
  	        });
+    if let Some(ref w) = window.window.window {
+        w.set_decorations(false);
+        w.set_resizable(false);
+        w.set_maximized(true);
+        w.set_cursor_visible(false);
+    }
     window.set_position([0, 0]);
-	window.window.window.set_cursor_visible(false);
-    println!("sbrx0.2.31 Window created.");
+    println!("sbrx0.2.32 Window created.");
 
     let sbrx_assets_path = find_assets_folder(&exe_dir);
     let mut texture_context = window.create_texture_context();
@@ -1013,7 +1019,6 @@ fn main() {
         match Texture::from_path(
             &mut texture_context,
             &full_path,
-            Flip::None,
             &texture_settings,
  	    ) {
  	        Ok(texture) => {
@@ -1030,7 +1035,7 @@ fn main() {
     }
 
     let font_path = sbrx_assets_path.join("fonts").join("Segment16A.ttf");
-	let mut glyphs = match window.load_font(font_path.clone()) {
+	let mut glyphs = match window.load_font(font_path.clone(), TextureSettings::new()) {
  	    Ok(g) => g,
  	    Err(e) => {
  	        eprintln!(
@@ -1040,7 +1045,7 @@ fn main() {
  	        let fallback_font_path_win = Path::new("C:\\Windows\\Fonts\\arial.ttf");
  	        let fallback_font_path_linux = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
  	        if fallback_font_path_win.exists() {
- 	            match window.load_font(fallback_font_path_win) {
+ 	            match window.load_font(fallback_font_path_win, TextureSettings::new()) {
  	                Ok(g) => g,
  	                Err(fe) => {
  	                    eprintln!(
@@ -1051,7 +1056,7 @@ fn main() {
  	                }
  	            }
  	        } else if fallback_font_path_linux.exists() {
- 	            match window.load_font(fallback_font_path_linux) {
+ 	            match window.load_font(fallback_font_path_linux, TextureSettings::new()) {
  	                Ok(g) => g,
  	                Err(fe) => {
  	                    eprintln!(
@@ -1203,23 +1208,31 @@ fn main() {
     // --- NEW: Load ground textures ---
     let ground_texture_path = sbrx_assets_path.join("ground/ground_texture.png");
     let mut ground_textures = Vec::new();
-    let flips = [Flip::None, Flip::Horizontal, Flip::Vertical, Flip::Both];
-    for flip in &flips {
-	    match Texture::from_path(
- 	        &mut texture_context,
- 	        &ground_texture_path,
- 	        *flip,
- 	        &texture_settings,
- 	    ) {
- 	        Ok(tex) => ground_textures.push(tex),
- 	        Err(e) => {
- 	            eprintln!(
- 	                "Fatal: Failed to load ground texture at {:?} with flip {:?}: {}",
- 	                ground_texture_path, flip, e
- 	            );
- 	            std::process::exit(1);
- 	        }
- 	    }
+    match ::image::open(&ground_texture_path) {
+        Ok(base_img) => {
+            let variants = [
+                base_img.to_rgba8(),
+                base_img.fliph().to_rgba8(),
+                base_img.flipv().to_rgba8(),
+                base_img.fliph().flipv().to_rgba8(),
+            ];
+            for img_buf in &variants {
+                match Texture::from_image(&mut texture_context, img_buf, &texture_settings) {
+                    Ok(tex) => ground_textures.push(tex),
+                    Err(e) => {
+                        eprintln!("Fatal: Failed to create ground texture variant: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!(
+                "Fatal: Failed to load ground texture at {:?}: {}",
+                ground_texture_path, e
+            );
+            std::process::exit(1);
+        }
     }
 
 	    let racer_textures = load_fighter_textures(&mut window, "racer", sbrx_assets_path.clone())
@@ -1742,7 +1755,7 @@ fn main() {
 
     let mut firmament_load_requested = false; // New flag to control the loading sequence
 
-    println!("sbrx0.2.31 Starting game loop...");
+    println!("sbrx0.2.32 Starting game loop...");
     while let Some(e) = window.next() {
         // Track key and mouse input globally
         if let Some(Button::Keyboard(key)) = e.press_args() {
@@ -2154,7 +2167,7 @@ fn main() {
                     fighter_jet_world_y = DEFAULT_FIGHTER_JET_WORLD_Y;
                     next_firmament_entry_field_id = firmament_lib::FieldId3D(-2, 5, 0);
                     crashed_fighter_jet_sites.clear();
-                    println!("Transitioning to sbrx0.2.31 Playing state.");
+                    println!("Transitioning to sbrx0.2.32 Playing state.");
                     has_blood_idol_fog_spawned_once = false;
                     check_and_display_demonic_presence(
                         &sbrx_map_system.current_field_id,
@@ -2176,7 +2189,7 @@ fn main() {
                         );
 
                         // Draw Version Number
-                        let version_text = "v0 . 2 . 31";
+                        let version_text = "v0 . 2 . 32";
                         let font_size = 20;
                         let text_color = [0.0, 1.0, 0.0, 1.0]; // GrEEN
                         let text_x = 10.0;
@@ -2193,7 +2206,7 @@ fn main() {
                             .ok();
 
                         chatbox.draw(c, g, &mut glyphs); // Draw chatbox on title screen if open
-                        glyphs.factory.encoder.flush(device);
+                        // wgpu_graphics flushes glyph textures automatically
                     });
                 }
             }
@@ -6200,7 +6213,7 @@ fn main() {
 							);
 							
 							// Green text
-							piston_window::text::Text::new_color([0.0, 1.0, 0.0, 1.0], font_size)
+							piston_window::graphics::text::Text::new_color([0.0, 1.0, 0.0, 1.0], font_size)
 								.draw(
 									&text,
 									&mut glyphs,
@@ -6370,7 +6383,7 @@ fn main() {
                                 }
                             }
 
-                            piston_window::rectangle(
+                            piston_window::graphics::rectangle(
                                 field_sky_color,
                                 [-5000.0, -5000.0, sky_width + 10000.0, line_y + 5000.0],
                                 tc.transform,
@@ -6389,7 +6402,7 @@ fn main() {
                                 if show_collision_debug > 0 {
                                     if let Some(barriers) = collision_barrier_manager.get_barriers(&sbrx_map_system.current_field_id) {
                                         for line in &barriers.lines {
-                                            piston_window::line(
+                                            piston_window::graphics::line(
                                                 [1.0, 0.0, 0.0, 0.5], // Semi-transparent red
                                                 2.0,
                                                 [line.x1, line.y1, line.x2, line.y2],
@@ -6548,7 +6561,7 @@ fn main() {
                                     let line_color = if *accessible { [0.0, 1.0, 0.0, 0.25] } else { [1.0, 1.0, 1.0, 0.25] };
                                     let text_color = if *accessible { [0.0, 1.0, 0.0, 0.50] } else { [1.0, 1.0, 1.0, 0.50] };
  
-                                    piston_window::line(
+                                    piston_window::graphics::line(
                                         line_color,
                                         2.0,
                                         *line_coords,
@@ -6557,7 +6570,7 @@ fn main() {
                                     );
  
                                     for (tx, ty) in text_positions {
-                                        piston_window::text::Text::new_color(text_color, edge_font_size)
+                                        piston_window::graphics::text::Text::new_color(text_color, edge_font_size)
                                             .draw(
                                                 label,
                                                 &mut glyphs,
@@ -7496,22 +7509,22 @@ fn main() {
 								
 /*								
 (1.0, 3.0, [1.0, 1.0, 1.0, 0.9], 2.0),   // Main white line [KINETIC_RUSH SPEED LINES]
-  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š
-  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ w (width): Line thickness in pixels (2.0 = thickest)
-  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š
-  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ A (alpha): Opacity (0.9 = 90% visible)
-  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€š
-  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ B (blue): Blue color component (0.0-1.0)
-  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€š
-  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ G (green): Green color component (0.0-1.0)
-  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€š
-  Ã¢â€â€š    Ã¢â€â€š     Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ R (red): Red color component (0.0-1.0)
-  Ã¢â€â€š    Ã¢â€â€š
-  Ã¢â€â€š    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ ofr (offset range): Random offset in pixels (-3.0 to +3.0)
-  Ã¢â€â€š                            Smaller = lines stay closer together
-  Ã¢â€â€š                            Larger = lines spread out more (jittery effect)
-  Ã¢â€â€š
-  Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ lm (length multiplier): How far the line extends (1.0 = full distance)
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬ÂÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ w (width): Line thickness in pixels (2.0 = thickest)
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬ÂÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ A (alpha): Opacity (0.9 = 90% visible)
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬ÂÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ B (blue): Blue color component (0.0-1.0)
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬ÂÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ G (green): Green color component (0.0-1.0)
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡     ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬ÂÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ R (red): Red color component (0.0-1.0)
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡    ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬ÂÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ ofr (offset range): Random offset in pixels (-3.0 to +3.0)
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡                            Smaller = lines stay closer together
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡                            Larger = lines spread out more (jittery effect)
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬Å¡
+  ÃƒÂ¢Ã¢â‚¬ÂÃ¢â‚¬ÂÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ lm (length multiplier): How far the line extends (1.0 = full distance)
                               0.7 would make the line 70% of the full length								
 */                                
 
@@ -7967,7 +7980,7 @@ fn main() {
                         let is_beyond_range = can_shoot_ranged && dist_to_mouse > fighter.get_shoot_radius();
  
                         if (can_shoot_ranged && shoot.cooldown > 0.0) || is_beyond_range {
-                            piston_window::rectangle(
+                            piston_window::graphics::rectangle(
                                 [1.0, 0.0, 0.0, 0.5],
                                 [wmxc - cur_w / 2.0, wmxyc - cur_h / 2.0, cur_w, cur_h],
                                 tc.transform,
@@ -7981,9 +7994,9 @@ fn main() {
                         );
                         if strike.visible {
                             let strike_color = if block_system.is_kinetic_strike_active() {
-                                [0.0, 1.0, 0.2, 0.8]
+                                [0.0, 1.0, 0.0, 1.0]
                             } else if combo_system.is_combo_strike_active() {
-                                [0.0, 1.0, 0.2, 0.8]
+                                [0.0, 1.0, 0.0, 1.0]
                             } else {
                                 [1.0, 1.0, 1.0, 0.8]
                             };
@@ -8606,7 +8619,7 @@ fn main() {
                             );
                         }						
 
-                        glyphs.factory.encoder.flush(device);
+                        // wgpu_graphics flushes glyph textures automatically
                     });
                 }
 
@@ -11217,7 +11230,7 @@ fn main() {
                         )
                         .ok();
 
-                        glyphs.factory.encoder.flush(device);
+                        // wgpu_graphics flushes glyph textures automatically
                     });
                 }
 
@@ -12090,7 +12103,7 @@ fn main() {
 						
 						
 
-                        glyphs.factory.encoder.flush(device);
+                        // wgpu_graphics flushes glyph textures automatically
                     });
                 }
             }
@@ -12107,7 +12120,7 @@ fn main() {
                         let x = (screen_width - w) / 2.0;
                         let y = (screen_height - h) / 2.0;
                         image(&loading_screen_texture, c.transform.trans(x, y), g);
-                        glyphs.factory.encoder.flush(device);
+                        // wgpu_graphics flushes glyph textures automatically
                     });
                     firmament_load_requested = true;
                 }
@@ -12351,7 +12364,7 @@ fn main() {
                                 .ok();
                         }
 
-                        glyphs.factory.encoder.flush(device);
+                        // wgpu_graphics flushes glyph textures automatically
                     });
                 }
                 let mut handle_firmament_exit =
@@ -12692,7 +12705,7 @@ fn main() {
 		let base_y = 1080.0 - (5.0 * h_cell) - 50.0;
 
 		// Translucent background
-		piston_window::rectangle(
+		piston_window::graphics::rectangle(
 			[0.0, 0.0, 0.0, 0.4],
 			[base_x, base_y, 7.0 * w_cell, 5.0 * h_cell],
 			c.transform,
@@ -12742,7 +12755,7 @@ fn main() {
 			KeyBlock { text: "V", keys: vec![Key::V], col_start: 4, row_start: 4, col_span: 1, row_span: 1 },
 		];
 
-		let border_color = [0.7, 1.0, 0.0, 1.0];
+		let border_color = [0.0, 1.0, 0.0, 1.0];
 		let line_w = 1.5;
 
 		for block in &key_blocks {
@@ -12758,13 +12771,13 @@ fn main() {
 				[0.0, 0.0, 0.0, 0.0]
 			};
 
-			piston_window::rectangle(bg_color, [x, y, w, h], c.transform, g);
+			piston_window::graphics::rectangle(bg_color, [x, y, w, h], c.transform, g);
 			
 			// Outline lines
-			piston_window::line(border_color, line_w, [x, y, x + w, y], c.transform, g);
-			piston_window::line(border_color, line_w, [x, y + h, x + w, y + h], c.transform, g);
-			piston_window::line(border_color, line_w, [x, y, x, y + h], c.transform, g);
-			piston_window::line(border_color, line_w, [x + w, y, x + w, y + h], c.transform, g);
+			piston_window::graphics::line(border_color, line_w, [x, y, x + w, y], c.transform, g);
+			piston_window::graphics::line(border_color, line_w, [x, y + h, x + w, y + h], c.transform, g);
+			piston_window::graphics::line(border_color, line_w, [x, y, x, y + h], c.transform, g);
+			piston_window::graphics::line(border_color, line_w, [x + w, y, x + w, y + h], c.transform, g);
 
 			if !block.text.is_empty() {
 				let font_size = 14;
@@ -12818,21 +12831,21 @@ fn main() {
 		let lmb_bg = if mouse_lmb_pressed { [0.6, 0.6, 0.6, 0.8] } else { [0.0, 0.0, 0.0, 0.0] };
 		let rmb_bg = if mouse_rmb_pressed { [0.6, 0.6, 0.6, 0.8] } else { [0.0, 0.0, 0.0, 0.0] };
 
-		piston_window::polygon(lmb_bg, &lmb_part1, c.transform, g);
-		piston_window::polygon(lmb_bg, &lmb_part2, c.transform, g);
-		piston_window::polygon(rmb_bg, &rmb_part1, c.transform, g);
-		piston_window::polygon(rmb_bg, &rmb_part2, c.transform, g);
+		piston_window::graphics::polygon(lmb_bg, &lmb_part1, c.transform, g);
+		piston_window::graphics::polygon(lmb_bg, &lmb_part2, c.transform, g);
+		piston_window::graphics::polygon(rmb_bg, &rmb_part1, c.transform, g);
+		piston_window::graphics::polygon(rmb_bg, &rmb_part2, c.transform, g);
 
 		// Mouse borders
-		piston_window::line(border_color, line_w, [mx, my, mx + 2.0 * w_cell, my], c.transform, g);
-		piston_window::line(border_color, line_w, [mx, my + 2.0 * h_cell, mx + 2.0 * w_cell, my + 2.0 * h_cell], c.transform, g);
-		piston_window::line(border_color, line_w, [mx, my, mx, my + 2.0 * h_cell], c.transform, g);
-		piston_window::line(border_color, line_w, [mx + 2.0 * w_cell, my, mx + 2.0 * w_cell, my + 2.0 * h_cell], c.transform, g);
+		piston_window::graphics::line(border_color, line_w, [mx, my, mx + 2.0 * w_cell, my], c.transform, g);
+		piston_window::graphics::line(border_color, line_w, [mx, my + 2.0 * h_cell, mx + 2.0 * w_cell, my + 2.0 * h_cell], c.transform, g);
+		piston_window::graphics::line(border_color, line_w, [mx, my, mx, my + 2.0 * h_cell], c.transform, g);
+		piston_window::graphics::line(border_color, line_w, [mx + 2.0 * w_cell, my, mx + 2.0 * w_cell, my + 2.0 * h_cell], c.transform, g);
 
 		// Mouse dividers
-		piston_window::line(border_color, line_w, [mx + w_cell, my, mx + w_cell, my + h_cell], c.transform, g);
-		piston_window::line(border_color, line_w, [mx + w_cell, my + h_cell, mx + w_cell * 0.5, my + h_cell * 1.3], c.transform, g);
-		piston_window::line(border_color, line_w, [mx + w_cell * 0.5, my + h_cell * 1.3, mx + w_cell * 0.5, my + 2.0 * h_cell], c.transform, g);
+		piston_window::graphics::line(border_color, line_w, [mx + w_cell, my, mx + w_cell, my + h_cell], c.transform, g);
+		piston_window::graphics::line(border_color, line_w, [mx + w_cell, my + h_cell, mx + w_cell * 0.5, my + h_cell * 1.3], c.transform, g);
+		piston_window::graphics::line(border_color, line_w, [mx + w_cell * 0.5, my + h_cell * 1.3, mx + w_cell * 0.5, my + 2.0 * h_cell], c.transform, g);
 
 		// Mouse texts
 		let font_size = 14;
@@ -12849,5 +12862,5 @@ fn main() {
 		text::Text::new_color(border_color, font_size).draw(rmb_text, glyphs, &c.draw_state, c.transform.trans(text_x, text_y), g).ok();
 	}	
 	
-    println!("sbrx0.2.31 Game loop ended.");
+    println!("sbrx0.2.32 Game loop ended.");
 }

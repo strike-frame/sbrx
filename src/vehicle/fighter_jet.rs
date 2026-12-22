@@ -3,6 +3,8 @@
 use crate::config::boundaries::{MAX_X, MAX_Y, MIN_X, MIN_Y}; // Assuming these are the relevant boundaries
 use crate::utils::math::safe_gen_range;
 use piston_window::*;
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 
 pub struct FighterJet {
     pub x: f64,

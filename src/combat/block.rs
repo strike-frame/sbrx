@@ -9,6 +9,8 @@ use crate::entities::strike::Strike; // For strike visual
 use crate::game_state::RacerState;
 use crate::DamageText;
 use piston_window::*; // For strike collision check
+use piston_window::graphics::*;
+use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 use crate::EntityState;
 use crate::utils::vec2d::Vec2d;
 

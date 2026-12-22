@@ -1,6 +1,6 @@
 // src/map_system.rs 
 
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use std::collections::HashMap;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
@@ -21,7 +21,7 @@ impl MapSystem {
         // Sky: black [0.0, 0.0, 0.0, 1.0]
         // Ground: mid-grey [0.5, 0.5, 0.5, 1.0] (this is the clear color)
         let origin_sky_color = [0.0, 0.0, 0.0, 1.0];
-        let origin_ground_color = [0.31, 0.31, 0.31, 1.0]; // Dark Gray
+        let origin_ground_color = [0.0762, 0.0762, 0.0762, 1.0]; // Matches racetrack.png sRGB(78,78,78) in wgpu linear space
 
         let mut field_colors = HashMap::new();
         // Store origin field colors
@@ -44,8 +44,8 @@ impl MapSystem {
             return colors;
         }
 
-        // If this is the origin field, return the fixed colors
-        if self.current_field_id == FieldId(0, 0) {
+        // If this is the origin field or one of the 8 immediate surrounding fields, return the fixed colors
+        if self.current_field_id.0.abs() <= 1 && self.current_field_id.1.abs() <= 1 {
             return (self.origin_ground_color, self.origin_sky_color);
         }
 
