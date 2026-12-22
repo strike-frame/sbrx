@@ -4,7 +4,6 @@ use crate::config::boundaries::{MAX_X, MAX_Y, MIN_X, MIN_Y};
 use crate::entities::cpu_entity::CpuEntity;
 use crate::game_state::{EntityState, FighterType};
 use crate::graphics::fighter_textures::FighterTextures;
-use piston_window::*;
 use piston_window::graphics::*;
 use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 use rand::RngExt;

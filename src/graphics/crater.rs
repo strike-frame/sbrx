@@ -1,6 +1,5 @@
 // graphics/crater.rs
 
-use piston_window::*;
 use piston_window::graphics::*;
 use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 

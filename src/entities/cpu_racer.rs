@@ -15,6 +15,7 @@ use piston_window::graphics::*;
 use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 use rodio::Player as Sink;
 
+#[allow(dead_code)]
 pub struct CpuRacer {
     pub x: f64,
     pub y: f64,

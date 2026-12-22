@@ -1,7 +1,6 @@
 // entities/star.rs
 
 use crate::config::PERFORMANCE_MODE;
-use piston_window::*;
 use piston_window::graphics::*;
 use piston_window::wgpu_graphics::WgpuGraphics as G2d;
 use rand::RngExt;
